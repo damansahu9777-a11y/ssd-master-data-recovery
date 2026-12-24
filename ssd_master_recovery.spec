@@ -46,7 +46,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name="SSD_MASTER_DATA_RECOVERY",
+    name="Advanced_SSD_Data_Recovery",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

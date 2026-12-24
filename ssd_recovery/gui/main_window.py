@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 
 from ..carving.native_accel import get_native_scanner
 from ..database import RecoveryDatabase
-from ..disk_io import enumerate_disks, inspect_image_file
+from ..disk_io import check_trim_status, enumerate_disks, inspect_image_file
 from ..engine import (
     PreviewData,
     export_csv_report,
@@ -46,7 +46,7 @@ from ..engine import (
     export_json_report,
 )
 from .. import APP_NAME, APP_VERSION
-from ..logging_config import get_ui_log_handler
+from ..logging_config import get_log_file_path, get_ui_log_handler
 from ..models import (
     DiskInfo,
     LostPartition,
@@ -58,7 +58,7 @@ from ..models import (
 )
 from ..safety import is_admin, verify_safe_destination
 from .dialogs import DiskImageDialog, HindiGuideDialog, show_safety_checklist_dialog
-from .theme import DARK_QSS
+from .theme import get_stylesheet
 from .workers import PreviewWorker, RecoveryWorker, ScanWorker
 
 logger = logging.getLogger("ssd_recovery.gui")
@@ -84,13 +84,15 @@ class MainWindow(QMainWindow):
         self.recovery_worker: Optional[RecoveryWorker] = None
         self.preview_worker: Optional[PreviewWorker] = None
 
+        self.current_theme = self.db.get_setting("theme", "dark") or "dark"
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} — Read-Only Forensic Recovery")
-        self.resize(1380, 860)
-        self.setStyleSheet(DARK_QSS)
+        self.resize(1400, 880)
+        self.setStyleSheet(get_stylesheet(self.current_theme))
 
         self._build_ui()
         self._connect_logs()
         self.refresh_disks()
+        self._refresh_history_table()
 
         # Warn gently on Windows if not running as Administrator
         if sys.platform == "win32" and not is_admin():
@@ -110,9 +112,12 @@ class MainWindow(QMainWindow):
 
         body = QWidget()
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(12, 10, 12, 10)
-        body_layout.setSpacing(8)
+        body_layout.setContentsMargins(12, 8, 12, 8)
+        body_layout.setSpacing(6)
         root.addWidget(body, 1)
+
+        # Step-by-Step Guided Workflow Strip
+        body_layout.addWidget(self._build_workflow_bar())
 
         # Safety Banner
         body_layout.addWidget(self._build_safety_banner())
@@ -125,12 +130,12 @@ class MainWindow(QMainWindow):
         drives_card = self._build_drives_section()
         top_split.addWidget(drives_card)
 
-        # Middle Workspace: Left Sidebar (Filters & Folder Tree) | Center (Tabs: Files / Partitions / Logs) | Right (Preview)
+        # Middle Workspace: Left Sidebar | Center Tabs | Right Preview
         work_split = QSplitter(Qt.Orientation.Horizontal)
         work_split.addWidget(self._build_sidebar())
         work_split.addWidget(self._build_center_tabs())
         work_split.addWidget(self._build_preview_panel())
-        work_split.setSizes([235, 865, 280])
+        work_split.setSizes([235, 885, 280])
         top_split.addWidget(work_split)
         top_split.setSizes([155, 555])
 
@@ -144,6 +149,20 @@ class MainWindow(QMainWindow):
             f"Mode: STRICT READ-ONLY"
         )
 
+    def _build_workflow_bar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("WorkflowBar")
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(12, 4, 12, 4)
+        lbl = QLabel(
+            "WORKFLOW:   ① Select 256GB SSD   →   ② Create/Resume Backup Image (.img)   →   "
+            "③ Lost Partition / Full Disk Scan   →   ④ Hide OS & Preview Personal Files   →   "
+            "⑤ Recover to DIFFERENT Drive"
+        )
+        lbl.setObjectName("WorkflowText")
+        h.addWidget(lbl)
+        return bar
+
     def _build_header(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("HeaderBar")
@@ -154,7 +173,7 @@ class MainWindow(QMainWindow):
         title_box.setSpacing(1)
         title = QLabel(f"🛡️ {APP_NAME}")
         title.setObjectName("AppTitle")
-        sub = QLabel(f"Windows 10/11 SSD & HDD Recovery Suite • v{APP_VERSION} • NTFS / FAT32 / exFAT / RAW Carving")
+        sub = QLabel(f"Windows 10/11 SSD & HDD Recovery Suite • v{APP_VERSION} • Personal Data Priority • NTFS / FAT32 / exFAT / RAW")
         sub.setObjectName("AppSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(sub)
@@ -164,6 +183,10 @@ class MainWindow(QMainWindow):
         badge = QLabel("● STRICT READ-ONLY MODE")
         badge.setObjectName("ReadOnlyBadge")
         h.addWidget(badge)
+
+        self.theme_btn = QPushButton("☀ Light" if self.current_theme == "dark" else "🌙 Dark")
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        h.addWidget(self.theme_btn)
 
         hindi_btn = QPushButton("हिंदी गाइड")
         hindi_btn.clicked.connect(lambda: HindiGuideDialog(self).exec())
@@ -275,6 +298,12 @@ class MainWindow(QMainWindow):
         self.deep_scan_btn.setObjectName("PrimaryBtn")
         self.deep_scan_btn.clicked.connect(lambda: self._start_scan(ScanMode.DEEP))
 
+        self.full_disk_btn = QPushButton("💽 Full Disk Scan")
+        self.full_disk_btn.clicked.connect(lambda: self._start_scan(ScanMode.FULL_DISK))
+
+        self.trim_btn = QPushButton("🔍 Check TRIM")
+        self.trim_btn.clicked.connect(self._check_trim_clicked)
+
         self.cancel_scan_btn = QPushButton("■ Cancel")
         self.cancel_scan_btn.setObjectName("DangerBtn")
         self.cancel_scan_btn.setEnabled(False)
@@ -286,8 +315,10 @@ class MainWindow(QMainWindow):
         srow.addWidget(self.quick_scan_btn)
         srow.addWidget(self.lost_part_btn)
         srow.addWidget(self.deep_scan_btn)
+        srow.addWidget(self.full_disk_btn)
         srow.addWidget(self.cancel_scan_btn)
         srow.addStretch()
+        srow.addWidget(self.trim_btn)
         srow.addWidget(self.load_prev_btn)
         v.addLayout(srow)
         return card
@@ -325,6 +356,13 @@ class MainWindow(QMainWindow):
             self.filter_group.addButton(btn)
             self.filter_buttons[cat_key] = btn
             v.addWidget(btn)
+
+        self.hide_os_chk = QCheckBox("Hide Windows OS files")
+        default_hide_os = self.db.get_setting("hide_os_files", "1") != "0"
+        self.hide_os_chk.setChecked(default_hide_os)
+        self.hide_os_chk.setToolTip("Excludes Windows/, Program Files/, .dll/.sys/.mui while keeping Users/<name>/ personal data.")
+        self.hide_os_chk.stateChanged.connect(self._on_hide_os_changed)
+        v.addWidget(self.hide_os_chk)
 
         self.deleted_only_chk = QCheckBox("Deleted files only")
         self.deleted_only_chk.stateChanged.connect(self._reload_files_table)
@@ -433,6 +471,67 @@ class MainWindow(QMainWindow):
         self.logs_edit.setFont(QFont("Consolas", 10))
         lv.addWidget(self.logs_edit)
         self.center_tabs.addTab(logs_tab, "Recovery Logs")
+
+        # Tab 4: Recovery History (from SQLite recovery_log)
+        hist_tab = QWidget()
+        hv = QVBoxLayout(hist_tab)
+        hv.setContentsMargins(6, 6, 6, 6)
+        htop = QHBoxLayout()
+        htop.addWidget(QLabel("Past Recovered Files (SQLite History)"))
+        htop.addStretch()
+        h_ref = QPushButton("↻ Refresh History")
+        h_ref.clicked.connect(self._refresh_history_table)
+        htop.addWidget(h_ref)
+        hv.addLayout(htop)
+        self.history_table = QTableWidget(0, 6)
+        self.history_table.setHorizontalHeaderLabels([
+            "Time (UTC)", "Source File", "Destination", "Status", "Size", "SHA-256"
+        ])
+        self.history_table.verticalHeader().setVisible(False)
+        self.history_table.horizontalHeader().setStretchLastSection(True)
+        self.history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hv.addWidget(self.history_table)
+        self.center_tabs.addTab(hist_tab, "Recovery History")
+
+        # Tab 5: Settings & Diagnostics
+        settings_tab = QWidget()
+        sv = QVBoxLayout(settings_tab)
+        sv.setContentsMargins(14, 14, 14, 14)
+        sv.setSpacing(10)
+        sv.addWidget(QLabel("<b>Appearance & Recovery Preferences</b>"))
+
+        trow = QHBoxLayout()
+        trow.addWidget(QLabel("Interface Theme:"))
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems(["Dark Mode", "Light Mode"])
+        self.theme_combo.setCurrentIndex(1 if self.current_theme == "light" else 0)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_combo)
+        trow.addWidget(self.theme_combo)
+        trow.addStretch()
+        sv.addLayout(trow)
+
+        self.settings_hide_os_chk = QCheckBox("Default: Hide Windows OS / system files (prioritize personal data)")
+        self.settings_hide_os_chk.setChecked(self.hide_os_chk.isChecked())
+        self.settings_hide_os_chk.stateChanged.connect(
+            lambda st: (
+                self.db.set_setting("hide_os_files", "1" if st else "0"),
+                self.hide_os_chk.setChecked(bool(st)),
+            )
+        )
+        sv.addWidget(self.settings_hide_os_chk)
+
+        info_lbl = QLabel(
+            f"<b>Diagnostics & Safety Status</b><br>"
+            f"• Version: {APP_NAME} v{APP_VERSION}<br>"
+            f"• Access Mode: <b>STRICT READ-ONLY</b> (source SSD is never modified)<br>"
+            f"• Native C++17 Scanner: <b>{'ACTIVE' if get_native_scanner().available else 'Python fallback'}</b><br>"
+            f"• SQLite Database: <code>{self.db.db_path}</code><br>"
+            f"• Log File: <code>{get_log_file_path()}</code>"
+        )
+        info_lbl.setWordWrap(True)
+        sv.addWidget(info_lbl)
+        sv.addStretch()
+        self.center_tabs.addTab(settings_tab, "Settings")
 
         return self.center_tabs
 
@@ -604,6 +703,57 @@ class MainWindow(QMainWindow):
             self._populate_drives_table()
             self.drives_table.selectRow(0)
 
+    def _toggle_theme(self) -> None:
+        self._apply_theme("light" if self.current_theme == "dark" else "dark")
+
+    def _on_theme_combo(self, idx: int) -> None:
+        self._apply_theme("light" if idx == 1 else "dark")
+
+    def _apply_theme(self, theme_name: str) -> None:
+        self.current_theme = "light" if theme_name == "light" else "dark"
+        self.setStyleSheet(get_stylesheet(self.current_theme))
+        self.db.set_setting("theme", self.current_theme)
+        if hasattr(self, "theme_btn"):
+            self.theme_btn.setText("☀ Light" if self.current_theme == "dark" else "🌙 Dark")
+        if hasattr(self, "theme_combo"):
+            self.theme_combo.blockSignals(True)
+            self.theme_combo.setCurrentIndex(1 if self.current_theme == "light" else 0)
+            self.theme_combo.blockSignals(False)
+
+    def _check_trim_clicked(self) -> None:
+        report = check_trim_status(self.selected_disk)
+        details = "\n".join(f"• {d}" for d in report.details)
+        QMessageBox.information(
+            self,
+            f"TRIM Status — {report.disk_id}",
+            f"{report.summary}\n\n{details}",
+        )
+
+    def _refresh_history_table(self) -> None:
+        if not hasattr(self, "history_table"):
+            return
+        rows = self.db.get_recovery_history(limit=200)
+        self.history_table.setRowCount(len(rows))
+        for r_idx, item in enumerate(rows):
+            vals = [
+                str(item.get("created_at", ""))[:19].replace("T", " "),
+                str(item.get("source_name", "")),
+                str(item.get("destination_path", "")),
+                str(item.get("status", "")),
+                format_bytes(int(item.get("bytes_written") or 0)),
+                str(item.get("sha256", ""))[:16],
+            ]
+            for c_idx, txt in enumerate(vals):
+                self.history_table.setItem(r_idx, c_idx, QTableWidgetItem(txt))
+
+    def _on_hide_os_changed(self) -> None:
+        if hasattr(self, "settings_hide_os_chk"):
+            self.settings_hide_os_chk.blockSignals(True)
+            self.settings_hide_os_chk.setChecked(self.hide_os_chk.isChecked())
+            self.settings_hide_os_chk.blockSignals(False)
+        if self.current_session_id is not None:
+            self._load_session_results(self.current_session_id)
+
     # ── Scanning ───────────────────────────────────────────────────────
 
     def _set_busy(self, busy: bool) -> None:
@@ -611,6 +761,8 @@ class MainWindow(QMainWindow):
             self.quick_scan_btn,
             self.lost_part_btn,
             self.deep_scan_btn,
+            self.full_disk_btn,
+            self.trim_btn,
             self.recover_sel_btn,
             self.recover_all_btn,
             self.open_img_btn,
@@ -626,8 +778,9 @@ class MainWindow(QMainWindow):
             return
         label = {
             ScanMode.QUICK: "Quick Scan (Partition Table & Active FS)",
-            ScanMode.LOST_PARTITION: "Lost Partition Scan (Deleted NTFS/FAT32/exFAT)",
-            ScanMode.DEEP: "Deep Scan (Partition Recovery + Full RAW Carving)",
+            ScanMode.LOST_PARTITION: "Lost Partition Scan (Deleted NTFS/FAT32/exFAT + Orphaned $MFT)",
+            ScanMode.DEEP: "Deep Scan (Partition Recovery + RAW Carving)",
+            ScanMode.FULL_DISK: "Full Disk Scan (All Sectors, Lost Volumes, Orphaned $MFT + RAW Carving)",
         }[mode]
         if not show_safety_checklist_dialog(self, label):
             return
@@ -657,13 +810,17 @@ class MainWindow(QMainWindow):
         self.current_session_id = session_id
         self._load_session_results(session_id)
         summary = self.db.get_session_summary(session_id)
+        personal_count = max(0, summary.total_files_found - summary.os_files_count)
         self.progress_lbl.setText(
-            f"Scan complete — {summary.total_files_found:,} files found across {summary.lost_partitions_count} partition(s)."
+            f"Scan complete — {personal_count:,} personal / {summary.total_files_found:,} total files "
+            f"({summary.os_files_count:,} OS files flagged)."
         )
         msg = (
             f"Scan finished safely (read-only).\n\n"
             f"Partitions detected: {summary.lost_partitions_count}\n"
             f"Total files found: {summary.total_files_found:,}\n"
+            f"Personal / non-OS files: {personal_count:,}\n"
+            f"Windows OS files flagged: {summary.os_files_count:,}\n"
             f"High probability (≥75%): {summary.good_files_count:,}\n"
             f"Zeroed / TRIM ratio: {summary.zeroed_ratio * 100:.1f}%\n"
             f"Bad sector ranges: {summary.bad_sectors_count}"
@@ -704,8 +861,9 @@ class MainWindow(QMainWindow):
         self.kpi_labels["zeroed"].setText(f"{summary.zeroed_ratio * 100:.1f}%")
         self.kpi_labels["bad"].setText(str(summary.bad_sectors_count))
 
+        hide_os = self.hide_os_chk.isChecked() if hasattr(self, "hide_os_chk") else False
         # Update category button counts
-        counts = self.db.get_category_counts(session_id)
+        counts = self.db.get_category_counts(session_id, hide_os_files=hide_os)
         base_labels = {
             "All": "📁 All Files",
             "Photos": "🖼️ Photos",
@@ -740,13 +898,14 @@ class MainWindow(QMainWindow):
         self._reload_files_table()
 
     def _populate_folder_tree(self, session_id: int) -> None:
+        hide_os = self.hide_os_chk.isChecked() if hasattr(self, "hide_os_chk") else False
         self.folder_tree.clear()
         root_item = QTreeWidgetItem(["All Folders", ""])
         root_item.setData(0, Qt.ItemDataRole.UserRole, "")
         self.folder_tree.addTopLevelItem(root_item)
 
         node_map: Dict[str, QTreeWidgetItem] = {"": root_item}
-        for folder_path, cnt in self.db.get_folder_paths(session_id):
+        for folder_path, cnt in self.db.get_folder_paths(session_id, hide_os_files=hide_os):
             if not folder_path:
                 continue
             parts = folder_path.split("/")
@@ -793,6 +952,7 @@ class MainWindow(QMainWindow):
             search_text=self.search_edit.text().strip() or None,
             min_probability=self.prob_slider.value(),
             deleted_only=self.deleted_only_chk.isChecked(),
+            hide_os_files=(self.hide_os_chk.isChecked() if hasattr(self, "hide_os_chk") else False),
             order_by=order,
             limit=PAGE_SIZE,
         )
@@ -937,6 +1097,7 @@ class MainWindow(QMainWindow):
                 folder_prefix=self.current_folder_filter,
                 min_probability=self.prob_slider.value(),
                 deleted_only=self.deleted_only_chk.isChecked(),
+                hide_os_files=(self.hide_os_chk.isChecked() if hasattr(self, "hide_os_chk") else False),
             )
         else:
             if not self.checked_file_ids:
@@ -982,6 +1143,7 @@ class MainWindow(QMainWindow):
 
     def _on_recovery_done(self, res: RecoveryResult) -> None:
         self._set_busy(False)
+        self._refresh_history_table()
         self.progress_bar.setValue(100)
         self.progress_lbl.setText(
             f"Recovery complete: {res.recovered_ok:,} OK, {res.recovered_partial:,} partial/zeroed, {res.skipped_or_failed:,} failed."

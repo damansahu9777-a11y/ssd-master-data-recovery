@@ -259,6 +259,10 @@ def _find_iso_bmff_size(reader: ReadOnlyBlockReader, offset: int, max_size: int)
         ext = "m4a"
     elif brand in (b"heic", b"mif1"):
         ext = "heic"
+    elif brand.startswith(b"3gp") or brand.startswith(b"3g2"):
+        ext = "3gp"
+    elif brand == b"M4V ":
+        ext = "m4v"
     else:
         ext = "mp4"
 
@@ -537,6 +541,48 @@ def _find_aac_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> O
     return None
 
 
+def _find_asf_wmv_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    """Parse Microsoft ASF header object (WMV/WMA) to read exact File Properties file size."""
+    hdr = reader.read_at(offset, 4096)
+    if len(hdr) < 30:
+        return None
+    header_size = struct.unpack_from("<Q", hdr, 16)[0]
+    # File Properties Object GUID: A1 DC AB 8C 47 A9 CF 11 8E E4 00 C0 0C 20 53 65
+    fp_guid = bytes.fromhex("a1dcab8c47a9cf118ee400c00c205365")
+    idx = hdr.find(fp_guid, 30)
+    if idx != -1 and idx + 48 <= len(hdr):
+        # File size sits at offset +40 inside File Properties Object
+        file_size = struct.unpack_from("<Q", hdr, idx + 40)[0]
+        if 32 <= file_size <= max_size and offset + file_size <= reader.size_bytes:
+            ext = "wma" if (b"WMA" in hdr[: min(len(hdr), int(min(header_size, 4096)))] and b"WMV" not in hdr[: min(len(hdr), int(min(header_size, 4096)))]) else "wmv"
+            return file_size, ext, 88
+    return None
+
+
+def _find_ogg_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    """Walk OGG pages conservatively until EOS flag (0x04) or end of contiguous stream."""
+    limit = min(max_size, reader.size_bytes - offset, 64 * 1024 * 1024)
+    pos = 0
+    pages = 0
+    while pos + 27 <= limit and pages < 100_000:
+        hdr = reader.read_at(offset + pos, 27)
+        if len(hdr) < 27 or hdr[0:4] != b"OggS":
+            break
+        hdr_type = hdr[5]
+        num_segs = hdr[26]
+        seg_table = reader.read_at(offset + pos + 27, num_segs)
+        if len(seg_table) < num_segs:
+            break
+        body_len = sum(seg_table)
+        pos += 27 + num_segs + body_len
+        pages += 1
+        if hdr_type & 0x04:  # End of logical bitstream
+            return pos, "ogg", 86
+    if pages >= 2:
+        return pos, "ogg", 68
+    return None
+
+
 SIGNATURES: List[FileSignature] = [
     FileSignature(1, "JPEG Image", "jpg", "Photos", b"\xff\xd8\xff", 32 * 1024 * 1024, sub_check=_sub_jpeg, size_finder=_find_jpeg_size),
     FileSignature(2, "PNG Image", "png", "Photos", b"\x89PNG\r\n\x1a\n", 64 * 1024 * 1024, size_finder=_find_png_size),
@@ -546,7 +592,7 @@ SIGNATURES: List[FileSignature] = [
     FileSignature(6, "TIFF / RAW Photo (LE)", "tiff", "Photos", b"II*\x00", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
     FileSignature(7, "TIFF / RAW Photo (BE)", "tiff", "Photos", b"MM\x00*", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
     FileSignature(8, "WebP Image", "webp", "Photos", b"RIFF", 32 * 1024 * 1024, sub_check=_sub_riff_webp, size_finder=_find_riff_size("webp")),
-    FileSignature(9, "MP4 / MOV Video", "mp4", "Videos", b"ftyp", 2 * 1024 * 1024 * 1024, header_offset=4, sub_check=_sub_mp4_or_mov, size_finder=_find_iso_bmff_size),
+    FileSignature(9, "MP4 / MOV / 3GP Video", "mp4", "Videos", b"ftyp", 2 * 1024 * 1024 * 1024, header_offset=4, sub_check=_sub_mp4_or_mov, size_finder=_find_iso_bmff_size),
     FileSignature(10, "AVI Video", "avi", "Videos", b"RIFF", 2 * 1024 * 1024 * 1024, sub_check=_sub_riff_avi, size_finder=_find_riff_size("avi")),
     FileSignature(11, "MKV / WebM Video", "mkv", "Videos", b"\x1a\x45\xdf\xa3", 2 * 1024 * 1024 * 1024, size_finder=_find_mkv_size),
     FileSignature(12, "PDF Document", "pdf", "Documents", b"%PDF-1.", 128 * 1024 * 1024, size_finder=_find_pdf_size),
@@ -559,6 +605,8 @@ SIGNATURES: List[FileSignature] = [
     FileSignature(19, "WAV Audio", "wav", "Audio", b"RIFF", 256 * 1024 * 1024, sub_check=_sub_riff_wav, size_finder=_find_riff_size("wav")),
     FileSignature(20, "FLAC Audio", "flac", "Audio", b"fLaC", 128 * 1024 * 1024, size_finder=_find_flac_size),
     FileSignature(21, "AAC Audio (ADTS)", "aac", "Audio", b"\xff\xf1", 32 * 1024 * 1024, sub_check=_sub_aac_adts, size_finder=_find_aac_size),
+    FileSignature(22, "WMV / WMA (ASF)", "wmv", "Videos", bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"), 2 * 1024 * 1024 * 1024, size_finder=_find_asf_wmv_size),
+    FileSignature(23, "OGG Audio / Video", "ogg", "Audio", b"OggS", 128 * 1024 * 1024, size_finder=_find_ogg_size),
 ]
 
 SIG_BY_ID = {s.sig_id: s for s in SIGNATURES}

@@ -130,6 +130,7 @@ def export_html_report(db: RecoveryDatabase, session_id: int, output_path: str |
     <div class="card"><div class="val">{summary.good_files_count:,}</div><div class="lbl">Good Probability (≥75%)</div></div>
     <div class="card"><div class="val">{summary.partial_files_count:,}</div><div class="lbl">Partial (35–74%)</div></div>
     <div class="card"><div class="val">{summary.zeroed_or_poor_count:,}</div><div class="lbl">Poor / TRIM-Zeroed</div></div>
+    <div class="card"><div class="val">{summary.os_files_count:,}</div><div class="lbl">Windows OS Files (Flagged)</div></div>
     <div class="card"><div class="val">{summary.zeroed_ratio * 100:.1f}%</div><div class="lbl">Zeroed Blocks (TRIM)</div></div>
     <div class="card"><div class="val">{summary.bad_sectors_count}</div><div class="lbl">Bad Sector Ranges</div></div>
   </div>

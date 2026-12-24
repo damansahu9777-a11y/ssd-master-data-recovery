@@ -86,7 +86,7 @@ def run_cli(args: argparse.Namespace) -> int:
                 out = export_json_report(db, sid, args.report) if args.report.lower().endswith(".json") else export_html_report(db, sid, args.report)
                 print(f"Report written: {out}")
             if args.recover_to:
-                files = db.query_files(sid, min_probability=args.min_prob)
+                files = db.query_files(sid, min_probability=args.min_prob, hide_os_files=args.hide_os)
                 writer = RecoveryWriter(db)
                 res = writer.recover_files(sid, img, files, args.recover_to)
                 print(f"Recovered OK: {res.recovered_ok}, partial/zeroed: {res.recovered_partial}, failed: {res.skipped_or_failed}")
@@ -116,7 +116,8 @@ def main() -> int:
     parser.add_argument("--check-env", action="store_true", help="Check Python, GUI, C++ scanner, Admin status, and disks")
     parser.add_argument("--list-disks", action="store_true", help="List detected physical disks and exit")
     parser.add_argument("--scan-image", type=str, help="Headless read-only scan of a raw disk image (.img/.dd)")
-    parser.add_argument("--mode", choices=["quick", "lost_partition", "deep"], default="deep")
+    parser.add_argument("--mode", choices=["quick", "lost_partition", "deep", "full_disk"], default="deep")
+    parser.add_argument("--hide-os", action="store_true", help="Exclude Windows OS/system files during CLI recovery")
     parser.add_argument("--db", type=str, default=None, help="Custom SQLite database path")
     parser.add_argument("--report", type=str, default=None, help="Export scan report (.html or .json)")
     parser.add_argument("--recover-to", type=str, default=None, help="Recover found files to target folder")

@@ -9,6 +9,7 @@ from typing import List
 from ..models import DiskInfo
 from .base import ReadOnlyBlockReader, is_all_ff, is_all_zero, is_erased_block, zero_ratio
 from .image_reader import ImageDiskReader, inspect_image_file
+from .trim_check import TrimStatusReport, check_trim_status
 
 
 def enumerate_disks() -> List[DiskInfo]:
@@ -41,4 +42,6 @@ __all__ = [
     "is_all_ff",
     "is_erased_block",
     "zero_ratio",
+    "TrimStatusReport",
+    "check_trim_status",
 ]

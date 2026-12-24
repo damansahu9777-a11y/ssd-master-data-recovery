@@ -11,6 +11,7 @@ class ScanMode(str, Enum):
     QUICK = "quick"
     LOST_PARTITION = "lost_partition"
     DEEP = "deep"
+    FULL_DISK = "full_disk"
 
 
 class RecoverySource(str, Enum):
@@ -207,6 +208,7 @@ class RecoverableFile:
     notes: str = ""
     resident_data: Optional[bytes] = None
     data_runs: List[DataRun] = field(default_factory=list)
+    is_os_file: bool = False
     id: Optional[int] = None
 
     @property
@@ -252,6 +254,7 @@ class ScanSummary:
     zeroed_or_poor_count: int
     bad_sectors_count: int
     zeroed_ratio: float
+    os_files_count: int = 0
     notes: List[str] = field(default_factory=list)
 
 

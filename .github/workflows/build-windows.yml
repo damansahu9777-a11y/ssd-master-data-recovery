@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE & Installer
 
 on:
   workflow_dispatch:
@@ -24,6 +24,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+
       - name: Compile C++17 fast_scanner.dll
         shell: cmd
         run: |
@@ -34,31 +39,37 @@ jobs:
       - name: Run unit tests
         run: python -m pytest -v
 
-      - name: Build Windows Executable
+      - name: Build Portable Windows Executable
         run: pyinstaller --clean ssd_master_recovery.spec
 
-      - name: Package Windows Release Bundle
+      - name: Build Windows Setup.exe Installer (Inno Setup)
+        shell: cmd
+        run: |
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
+
+      - name: Package Windows Portable Bundle
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist\SSD_MASTER_DATA_RECOVERY.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" -Force
+          Compress-Archive -Path "dist\Advanced_SSD_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" -Force
 
-      - name: Upload SSD_MASTER_DATA_RECOVERY.exe Artifact
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SSD_MASTER_DATA_RECOVERY-Windows-x64
+          name: Advanced-SSD-Data-Recovery-v2.0.0-Win64
           path: |
-            dist/SSD_MASTER_DATA_RECOVERY.exe
-            dist/SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip
+            dist/Advanced_SSD_Data_Recovery_Setup.exe
+            dist/Advanced_SSD_Data_Recovery.exe
+            dist/Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip
 
-      - name: Publish GitHub Release v1.0.0
+      - name: Publish GitHub Release v2.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v1.0.0"
+          $tag = "v2.0.0"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\SSD_MASTER_DATA_RECOVERY.exe" "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" --clobber
+            gh release upload $tag "dist\Advanced_SSD_Data_Recovery_Setup.exe" "dist\Advanced_SSD_Data_Recovery.exe" "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" --clobber
           } else {
-            gh release create $tag "dist\SSD_MASTER_DATA_RECOVERY.exe" "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" --title "SSD MASTER DATA RECOVERY v1.0.0 (Windows 10/11)" --notes "Standalone Windows 10/11 x64 executable (Run as Administrator) + Hindi User Manual. Source disks are always opened strictly read-only."
+            gh release create $tag "dist\Advanced_SSD_Data_Recovery_Setup.exe" "dist\Advanced_SSD_Data_Recovery.exe" "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" --title "Advanced SSD Data Recovery Tool v2.0.0 (Windows 10/11)" --notes "Includes: Setup.exe installer (with Desktop shortcut & Uninstaller), portable EXE, C++17 fast_scanner.dll, Hide Windows OS filter (personal data priority), Resumable SHA-256 Disk Imaging, Dark/Light Mode, TRIM diagnostics, Full Disk Scan, and Hindi User Manual."
           }

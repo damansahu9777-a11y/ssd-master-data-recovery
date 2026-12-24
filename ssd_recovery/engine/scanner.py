@@ -10,8 +10,9 @@ from typing import Callable, List, Optional, Set, Tuple
 from ..carving import FileCarver
 from ..carving.native_accel import get_native_scanner
 from ..database import RecoveryDatabase
-from ..disk_io import ReadOnlyBlockReader, open_disk_readonly
+from ..disk_io import ReadOnlyBlockReader, check_trim_status, open_disk_readonly
 from ..models import DiskInfo, LostPartition, RecoverableFile, ScanMode, ScanProgress
+from ..os_filter import classify_records_os_flags
 from ..parsers import (
     BootSectorInfo,
     parse_exfat_boot_sector,
@@ -117,8 +118,12 @@ class RecoveryScanner:
                         self.db.add_lost_partition(session_id, lp)
                         found_partitions.append(lp)
 
-            # ── Phase 2: Lost Partition Search (for LOST_PARTITION and DEEP scans) ──
-            if mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP) and not (cancel_event and cancel_event.is_set()):
+            # ── Phase 1b: Read-only SSD TRIM status note ──
+            trim_report = check_trim_status(disk)
+            notes.append(f"TRIM Status: {trim_report.summary}")
+
+            # ── Phase 2: Lost Partition Search (LOST_PARTITION, DEEP, FULL_DISK) ──
+            if mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK) and not (cancel_event and cancel_event.is_set()):
                 new_lost, z_ratio = self._scan_for_lost_partitions(
                     reader,
                     seen_part_starts,
@@ -138,6 +143,20 @@ class RecoveryScanner:
                         "This strongly indicates SSD TRIM/DEALLOCATE or wiped space."
                     )
                 total_scanned = max(total_scanned, disk_size)
+
+            # Detect overlapping partitions (common when a new D: volume was created over old deleted SSD partitions)
+            active_parts = [p for p in found_partitions if p.already_in_table]
+            lost_parts = [p for p in found_partitions if not p.already_in_table]
+            for ap in active_parts:
+                for lp in lost_parts:
+                    if lp.start_offset < ap.end_offset and lp.end_offset > ap.start_offset:
+                        notes.append(
+                            f"OVERLAP WARNING: Old {lp.filesystem} partition at {lp.start_offset // (1024*1024)} MB "
+                            f"overlaps current table partition at {ap.start_offset // (1024*1024)} MB "
+                            "(common after formatting/repartitioning/Windows reinstall). Overwritten sectors may be unrecoverable."
+                        )
+
+            os_files_flagged = 0
 
             # ── Phase 3: Filesystem Reconstruction (NTFS / FAT32 / exFAT) ──
             for lp in found_partitions:
@@ -181,11 +200,12 @@ class RecoveryScanner:
                     )
 
                 if files:
+                    os_files_flagged += classify_records_os_flags(files)
                     total_files += self.db.add_files_batch(session_id, files)
                     logger.info("Stored %d %s files from partition at %d", len(files), lp.filesystem, lp.start_offset)
 
             # ── Phase 3b: Orphaned NTFS $MFT anchor fallback (when BOTH boot sectors are gone) ──
-            if mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP) and not (cancel_event and cancel_event.is_set()):
+            if mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK) and not (cancel_event and cancel_event.is_set()):
                 known_mft_offsets = {lp.mft_offset for lp in found_partitions if lp.mft_offset is not None}
                 orphan_anchors = self._scan_for_orphaned_mft_anchors(reader, known_mft_offsets, cancel_event)
                 for mft_off in orphan_anchors:
@@ -201,6 +221,7 @@ class RecoveryScanner:
                         reader, mft_off, sector_size=reader.sector_size, cancel_event=cancel_event
                     )
                     if orphan_files:
+                        os_files_flagged += classify_records_os_flags(orphan_files)
                         total_files += self.db.add_files_batch(session_id, orphan_files)
                         notes.append(
                             f"Recovered {len(orphan_files)} file(s) from orphaned NTFS $MFT at offset {mft_off:,}"
@@ -221,13 +242,14 @@ class RecoveryScanner:
                         self.db.add_lost_partition(session_id, lp)
                         found_partitions.append(lp)
 
-            # ── Phase 4: Deep RAW File Signature Carving ──
-            if mode == ScanMode.DEEP and not (cancel_event and cancel_event.is_set()):
+            # ── Phase 4: Deep / Full-Disk RAW File Signature Carving ──
+            if mode in (ScanMode.DEEP, ScanMode.FULL_DISK) and not (cancel_event and cancel_event.is_set()):
                 known_offsets = self.db.get_known_offsets(session_id)
                 carved_count_box = [0]
 
                 def _batch_insert(batch: List[RecoverableFile]) -> None:
-                    nonlocal total_files
+                    nonlocal total_files, os_files_flagged
+                    os_files_flagged += classify_records_os_flags(batch)
                     n = self.db.add_files_batch(session_id, batch)
                     total_files += n
                     carved_count_box[0] += n
@@ -238,7 +260,8 @@ class RecoveryScanner:
                     end_offset=disk_size,
                     skip_offsets=known_offsets,
                     progress_cb=lambda done, tot, spd, fcnt, zmb, msg: _emit(
-                        "Deep RAW File Carving", done, tot, msg, zmb
+                        "Full Disk RAW Carving" if mode == ScanMode.FULL_DISK else "Deep RAW File Carving",
+                        done, tot, msg, zmb,
                     ),
                     batch_cb=_batch_insert,
                     cancel_event=cancel_event,
@@ -246,6 +269,11 @@ class RecoveryScanner:
                 zero_ratio = max(zero_ratio, carve_zero_ratio)
                 notes.append(f"RAW carving recovered {carved_count_box[0]} additional file(s).")
                 total_scanned = disk_size
+
+            if os_files_flagged > 0:
+                notes.append(
+                    f"OS Filter: Flagged {os_files_flagged:,} Windows OS/system file(s) so you can focus on personal data."
+                )
 
             # Persist any bad sectors recorded during scan
             bad = reader.get_bad_sector_tuples()

@@ -92,10 +92,19 @@ class ImagingWorker(QThread):
     finished_ok = Signal(object)                  # ImageResult
     failed = Signal(str)
 
-    def __init__(self, source_disk: DiskInfo, output_path: str, parent=None):
+    def __init__(
+        self,
+        source_disk: DiskInfo,
+        output_path: str,
+        resume: bool = False,
+        verify_after: bool = True,
+        parent=None,
+    ):
         super().__init__(parent)
         self.source_disk = source_disk
         self.output_path = output_path
+        self.resume = resume
+        self.verify_after = verify_after
         self.cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -109,6 +118,8 @@ class ImagingWorker(QThread):
                 output_path=self.output_path,
                 progress_cb=lambda c, t, s, b, m: self.progress.emit(c, t, s, b, m),
                 cancel_event=self.cancel_event,
+                resume=self.resume,
+                verify_after=self.verify_after,
             )
             self.finished_ok.emit(res)
         except Exception as exc:

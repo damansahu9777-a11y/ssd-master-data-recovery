@@ -548,6 +548,39 @@ def parse_ntfs_volume(
         path_cache[rec_id] = result
         return result
 
+    # Collect Windows $Recycle.Bin ($I<id> -> $R<id>) metadata pairs so deleted files keep original names & folders
+    recycle_meta: Dict[Tuple[int, str], Tuple[str, str, int]] = {}
+    for rec_id, entry in entries.items():
+        if entry.is_dir or not entry.has_data:
+            continue
+        if not (entry.name.startswith("$I") and len(entry.name) >= 3):
+            continue
+        folder = _build_folder_path(entry.parent_record)
+        if "$recycle.bin" not in folder.lower():
+            continue
+        raw_i = entry.resident_data
+        if raw_i is None and entry.data_runs and not entry.data_runs[0].is_sparse:
+            r0 = entry.data_runs[0]
+            if r0.disk_offset >= part_start:
+                raw_i = reader.read_at(r0.disk_offset, min(2048, r0.length_bytes), allow_bad_sectors=True)
+        if not raw_i or len(raw_i) < 26:
+            continue
+        try:
+            ver, orig_sz, del_ft = struct.unpack_from("<QQQ", raw_i, 0)
+            del_iso = _filetime_to_iso(del_ft)
+            orig_path = ""
+            if ver == 2 and len(raw_i) >= 30:
+                ch_len = struct.unpack_from("<I", raw_i, 24)[0]
+                byte_len = min(len(raw_i) - 28, ch_len * 2)
+                orig_path = raw_i[28 : 28 + byte_len].decode("utf-16le", errors="ignore").rstrip("\x00")
+            elif ver == 1:
+                orig_path = raw_i[24:544].decode("utf-16le", errors="ignore").split("\x00", 1)[0]
+            if orig_path:
+                r_key = (entry.parent_record, "$r" + entry.name[2:].lower())
+                recycle_meta[r_key] = (orig_path, del_iso, int(orig_sz))
+        except Exception:
+            continue
+
     recovered: List[RecoverableFile] = []
     root_prefix = volume_label if volume_label else f"NTFS_{part_start // (1024 * 1024)}MB"
 
@@ -558,38 +591,72 @@ def parse_ntfs_volume(
             continue
         if not entry.has_data:
             continue
-        if entry.name in SYSTEM_META_NAMES or entry.name.startswith("$"):
-            continue
-        # Skip NTFS internal metadata paths
         folder = _build_folder_path(entry.parent_record)
-        if folder.startswith("$") or "/$" in folder:
+        in_recycle_bin = "$recycle.bin" in folder.lower()
+        if entry.name in SYSTEM_META_NAMES:
             continue
+        if entry.name.startswith("$"):
+            if not (in_recycle_bin and entry.name.startswith("$R") and len(entry.name) >= 3):
+                continue
+        elif folder.startswith("$") or "/$" in folder:
+            if not in_recycle_bin:
+                continue
 
-        ext = Path(entry.name).suffix.lower().lstrip(".")
-        cat = categorize_extension(ext).value
+        out_name = entry.name
+        ext = Path(out_name).suffix.lower().lstrip(".")
         prob, status, note = _estimate_ntfs_probability(reader, entry, part_start, part_end)
         first_offset = entry.data_runs[0].disk_offset if (entry.data_runs and not entry.data_runs[0].is_sparse) else (
             mft_offset + rec_id * mft_record_size
         )
 
         full_folder = f"{root_prefix}/{folder}" if folder else root_prefix
+        out_modified = entry.modified_time
+        is_del = not entry.is_in_use
+        src_str = RecoverySource.NTFS_MFT.value if entry.is_in_use else RecoverySource.NTFS_MFT_DELETED.value
+
+        if in_recycle_bin and entry.name.startswith("$R"):
+            is_del = True
+            src_str = RecoverySource.RECYCLE_BIN.value
+            rm = recycle_meta.get((entry.parent_record, entry.name.lower()))
+            if rm is not None:
+                orig_path, del_iso, _orig_sz = rm
+                norm_p = orig_path.replace("\\", "/")
+                if ":" in norm_p[:4]:
+                    norm_p = norm_p.split(":", 1)[1]
+                norm_p = norm_p.strip("/")
+                if "/" in norm_p:
+                    rel_dir, orig_fn = norm_p.rsplit("/", 1)
+                    full_folder = f"{root_prefix}/$Recycle.Bin/{rel_dir}"
+                else:
+                    orig_fn = norm_p
+                    full_folder = f"{root_prefix}/$Recycle.Bin"
+                if orig_fn:
+                    out_name = orig_fn
+                    ext = Path(out_name).suffix.lower().lstrip(".")
+                if del_iso:
+                    out_modified = del_iso
+                note = f"Restored from Windows $Recycle.Bin ($I metadata: {entry.name} -> {orig_path}). {note}"
+            else:
+                note = f"Found inside Windows $Recycle.Bin ({entry.name}). {note}"
+
+        cat = categorize_extension(ext).value
         recovered.append(
             RecoverableFile(
-                name=entry.name,
+                name=out_name,
                 extension=ext,
                 category=cat,
                 folder_path=full_folder,
                 size_bytes=entry.real_size,
-                source=(RecoverySource.NTFS_MFT.value if entry.is_in_use else RecoverySource.NTFS_MFT_DELETED.value),
+                source=src_str,
                 filesystem="NTFS",
                 status=status,
                 probability=prob,
-                is_deleted=(not entry.is_in_use),
+                is_deleted=is_del,
                 disk_offset=max(0, first_offset),
                 partition_offset=part_start,
                 mft_record=rec_id,
                 created_time=entry.created_time,
-                modified_time=entry.modified_time,
+                modified_time=out_modified,
                 notes=note,
                 resident_data=entry.resident_data,
                 data_runs=entry.data_runs or [],

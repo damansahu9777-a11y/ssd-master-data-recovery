@@ -71,11 +71,12 @@ PERSONAL_USER_DIRS = {
 
 PERSONAL_EXTENSIONS = {
     "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "raw", "dng",
-    "cr2", "nef", "arw", "orf", "rw2", "heic",
+    "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "heic", "psd", "svg",
     "mp4", "mkv", "avi", "mov", "wmv", "3gp", "m4v", "webm", "flv",
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "txt", "csv", "odt", "ods",
     "mp3", "wav", "aac", "flac", "m4a", "ogg", "wma",
     "zip", "rar", "7z", "tar", "gz",
+    "pst", "ost", "eml", "msg", "mbox",
 }
 
 

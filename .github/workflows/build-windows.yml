@@ -52,26 +52,26 @@ jobs:
       - name: Package Windows Portable Bundle
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist\Partition_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" -Force
+          Compress-Archive -Path "dist\Partition_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" -Force
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Partition-Data-Recovery-v3.0.0-Win64
+          name: Partition-Data-Recovery-v4.0.0-Win64
           path: |
             dist/Partition_Data_Recovery_Setup.exe
             dist/Partition_Data_Recovery.exe
-            dist/Partition_Data_Recovery_v3.0.0_Win64.zip
+            dist/Partition_Data_Recovery_v4.0.0_Win64.zip
 
-      - name: Publish GitHub Release v3.0.0
+      - name: Publish GitHub Release v4.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v3.0.0"
+          $tag = "v4.0.0"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" --clobber
+            gh release upload $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" --clobber
           } else {
-            gh release create $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" --title "Partition Data Recovery v3.0.0 — Advanced Professional Edition (Windows 10/11)" --notes "Major upgrade: 12-page Partition Data Recovery suite, custom read-only window bar, Lost Partition history (name/drive letter/history), 3-panel scan workspace with live telemetry + Pause/Resume/Stop/Save Session checkpoints, NTFS \$I30 index recovery, expanded carving (Databases/Executables/Archives/Documents/Media + dedup), Live Document/Archive/Media Preview, 5-mode Recovery Center, and Hindi User Manual."
+            gh release create $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" --title "Partition Data Recovery v4.0.0 — EaseUS-Style Professional Edition (Windows 10/11)" --notes "EaseUS-style upgrade: One-click Drive & Location Launcher Cards, Auto Unified Scan (instant FS -> Lost Partitions -> Orphaned MFT -> Deep RAW), Path/Type Tabs, Pill/Size/Date Filters, Thumbnail Grid Gallery View, Windows \$Recycle.Bin (\$I/\$R) Reconstruction, Email/PSD/SVG/CR3 Carving, Safe Header Repair (JPG/PNG/ZIP/DOCX/MP4), Sticky Recovery Bar, Setup.exe Installer, and Hindi Manual."
           }

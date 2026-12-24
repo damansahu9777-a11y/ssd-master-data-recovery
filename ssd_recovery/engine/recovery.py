@@ -39,6 +39,7 @@ class RecoveryWriter:
         progress_cb: Optional[Callable[[int, int, str, int], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         reader_override: Optional[ReadOnlyBlockReader] = None,
+        attempt_repair: bool = False,
     ) -> RecoveryResult:
         # Mandatory safety check: NEVER write recovered files onto source disk!
         is_safe, reason = verify_safe_destination(source_disk, destination_root)
@@ -52,6 +53,7 @@ class RecoveryWriter:
         reader = reader_override if reader_override is not None else open_disk_readonly(source_disk)
         result = RecoveryResult(total_requested=len(files))
 
+        repair_exts = {"jpg", "jpeg", "png", "zip", "docx", "xlsx", "pptx", "odt", "ods", "odp", "mp4", "mov", "m4v", "3gp", "m4a"}
         try:
             for idx, rec in enumerate(files, start=1):
                 if cancel_event and cancel_event.is_set():
@@ -68,6 +70,21 @@ class RecoveryWriter:
                     out_path = get_unique_destination_path(out_path)
 
                     written, sha256_hex, zero_only, bad_hit = self._write_single_file(reader, rec, out_path)
+                    repaired_note = ""
+                    if (
+                        attempt_repair
+                        and not zero_only
+                        and 0 < written <= 64 * 1024 * 1024
+                        and rec.extension.lower().lstrip(".") in repair_exts
+                    ):
+                        from .repair import attempt_file_repair
+                        rep = attempt_file_repair(out_path.read_bytes(), rec.extension)
+                        if rep.repaired:
+                            out_path.write_bytes(rep.data)
+                            written = len(rep.data)
+                            sha256_hex = hashlib.sha256(rep.data).hexdigest()
+                            repaired_note = rep.summary
+
                     result.bytes_written += written
                     result.recovered_paths.append(str(out_path))
 
@@ -80,6 +97,10 @@ class RecoveryWriter:
                         status = "Partial (Bad Sector)"
                         msg = "One or more bad sectors were zero-padded during read."
                         result.recovered_partial += 1
+                    elif repaired_note:
+                        status = "Recovered (Header Repaired)"
+                        msg = repaired_note
+                        result.recovered_ok += 1
                     else:
                         status = "Recovered"
                         msg = "OK"

@@ -21,10 +21,10 @@ from ..models import RecoverableFile, format_bytes
 
 logger = logging.getLogger("ssd_recovery.preview")
 
-IMAGE_EXTS = {"jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff"}
+IMAGE_EXTS = {"jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "psd"}
 VIDEO_EXTS = {"mp4", "mov", "avi", "mkv", "m4v", "webm", "wmv", "3gp", "mpg", "mpeg"}
 AUDIO_EXTS = {"mp3", "wav", "aac", "flac", "m4a", "ogg", "wma"}
-TEXT_EXTS = {"txt", "csv", "log", "md", "json", "xml", "html", "ini", "rtf"}
+TEXT_EXTS = {"txt", "csv", "log", "md", "json", "xml", "html", "ini", "rtf", "eml", "mbox", "svg", "vcf"}
 OFFICE_OOXML_EXTS = {"docx", "xlsx", "pptx"}
 ARCHIVE_EXTS = {"zip", "7z", "rar", "tar", "gz"}
 UNSAFE_EXEC_EXTS = {"exe", "dll", "sys", "msi", "bat", "cmd", "ps1", "vbs", "js", "scr", "com"}

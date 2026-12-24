@@ -50,7 +50,7 @@ def _sub_mp4_or_mov(hdr: bytes) -> bool:
     known_brands = {
         b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42",
         b"avc1", b"M4V ", b"M4A ", b"qt  ", b"3gp4", b"3gp5", b"3gp6", b"heic", b"mif1",
-        b"dash", b"MSNV", b"f4v ",
+        b"crx ", b"CRX ", b"dash", b"MSNV", b"f4v ",
     }
     return brand in known_brands
 
@@ -259,6 +259,8 @@ def _find_iso_bmff_size(reader: ReadOnlyBlockReader, offset: int, max_size: int)
         ext = "m4a"
     elif brand in (b"heic", b"mif1"):
         ext = "heic"
+    elif brand in (b"crx ", b"CRX "):
+        ext = "cr3"
     elif brand.startswith(b"3gp") or brand.startswith(b"3g2"):
         ext = "3gp"
     elif brand == b"M4V ":
@@ -721,6 +723,82 @@ def _find_mpeg_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> 
     return None
 
 
+def _sub_psd(hdr: bytes) -> bool:
+    return len(hdr) >= 26 and hdr[0:4] == b"8BPS" and struct.unpack_from(">H", hdr, 4)[0] in (1, 2)
+
+
+def _find_psd_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    hdr = reader.read_at(offset, 26)
+    if not _sub_psd(hdr):
+        return None
+    limit = min(max_size, reader.size_bytes - offset, 128 * 1024 * 1024)
+    pos = 26
+    while pos < limit:
+        buf = reader.read_at(offset + pos, min(65536, limit - pos))
+        if not buf:
+            break
+        z = buf.find(b"\x00" * 2048)
+        if z != -1 and pos + z >= 64:
+            return pos + z, "psd", 74
+        pos += len(buf)
+    return min(limit, 1024 * 1024), "psd", 60
+
+
+def _sub_pst(hdr: bytes) -> bool:
+    if len(hdr) < 16 or hdr[0:4] != b"!BDN":
+        return False
+    # PST magic at +8 is b"SM" (0x53 0x4D) for Outlook PST/OST
+    return hdr[8:10] == b"SM"
+
+
+def _find_pst_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    hdr = reader.read_at(offset, 512)
+    if len(hdr) < 256 or hdr[0:4] != b"!BDN" or hdr[8:10] != b"SM":
+        return None
+    ver = struct.unpack_from("<H", hdr, 10)[0]
+    if ver >= 23:  # Unicode PST (64-bit file size at 0xB8)
+        total = struct.unpack_from("<Q", hdr, 0xB8)[0]
+    else:  # ANSI PST (32-bit file size at 0xA8)
+        total = struct.unpack_from("<I", hdr, 0xA8)[0]
+    if 512 <= total <= max_size and offset + total <= reader.size_bytes:
+        return total, "pst", 90
+    return None
+
+
+def _sub_eml(hdr: bytes) -> bool:
+    low = hdr.lower()
+    return (b"from:" in low or b"subject:" in low or b"date:" in low) and (b"mime-version:" in low or b"return-path:" in low)
+
+
+def _find_eml_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    limit = min(max_size, reader.size_bytes - offset, 16 * 1024 * 1024)
+    head = reader.read_at(offset, min(4096, limit))
+    if not _sub_eml(head):
+        return None
+    buf = reader.read_at(offset, min(limit, 512 * 1024))
+    z = buf.find(b"\x00")
+    end = z if z != -1 else len(buf)
+    if end >= 32:
+        return end, "eml", 82
+    return None
+
+
+def _sub_svg(hdr: bytes) -> bool:
+    low = hdr.lower()
+    return b"<svg" in low and (b"xmlns=" in low or b"viewbox=" in low)
+
+
+def _find_svg_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    limit = min(max_size, reader.size_bytes - offset, 8 * 1024 * 1024)
+    buf = reader.read_at(offset, limit)
+    if not buf:
+        return None
+    idx = buf.lower().find(b"</svg>")
+    if idx != -1:
+        return idx + 6, "svg", 88
+    return None
+
+
 SIGNATURES: List[FileSignature] = [
     FileSignature(1, "JPEG Image", "jpg", "Images", b"\xff\xd8\xff", 32 * 1024 * 1024, sub_check=_sub_jpeg, size_finder=_find_jpeg_size),
     FileSignature(2, "PNG Image", "png", "Images", b"\x89PNG\r\n\x1a\n", 64 * 1024 * 1024, size_finder=_find_png_size),
@@ -752,6 +830,11 @@ SIGNATURES: List[FileSignature] = [
     FileSignature(28, "GZIP Archive", "gz", "Archives", b"\x1f\x8b\x08", 128 * 1024 * 1024, size_finder=_find_gzip_size),
     FileSignature(29, "TAR Archive", "tar", "Archives", b"ustar", 256 * 1024 * 1024, header_offset=257, size_finder=_find_tar_size),
     FileSignature(30, "MPEG Video", "mpg", "Videos", b"\x00\x00\x01\xba", 1024 * 1024 * 1024, size_finder=_find_mpeg_size),
+    FileSignature(31, "Photoshop PSD", "psd", "Images", b"8BPS\x00", 512 * 1024 * 1024, sub_check=_sub_psd, size_finder=_find_psd_size),
+    FileSignature(32, "Outlook PST/OST", "pst", "Emails", b"!BDN", 2 * 1024 * 1024 * 1024, sub_check=_sub_pst, size_finder=_find_pst_size),
+    FileSignature(33, "Email Message (EML Return-Path)", "eml", "Emails", b"Return-Path:", 32 * 1024 * 1024, size_finder=_find_eml_size),
+    FileSignature(34, "Email Message (EML MIME)", "eml", "Emails", b"MIME-Version:", 32 * 1024 * 1024, size_finder=_find_eml_size),
+    FileSignature(35, "SVG Vector Image", "svg", "Images", b"<svg ", 16 * 1024 * 1024, size_finder=_find_svg_size),
 ]
 
 SIG_BY_ID = {s.sig_id: s for s in SIGNATURES}

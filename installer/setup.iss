@@ -1,8 +1,8 @@
-; Inno Setup 6 Installer Script for Partition Data Recovery v3.0.0
+; Inno Setup 6 Installer Script for Partition Data Recovery v4.0.0
 ; Builds a 64-bit Windows 10/11 Setup.exe with Desktop Shortcut & Uninstaller.
 
 #define MyAppName "Partition Data Recovery"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "4.0.0"
 #define MyAppPublisher "Partition Data Recovery"
 #define MyAppExeName "Partition_Data_Recovery.exe"
 

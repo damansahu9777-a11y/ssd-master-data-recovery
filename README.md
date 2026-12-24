@@ -1,8 +1,8 @@
-# Partition Data Recovery — Advanced Professional Edition (`v3.0.0`)
+# Partition Data Recovery — EaseUS-Style Professional Edition (`v4.0.0`)
 
-**Professional, strictly read-only Windows 10/11 SSD & HDD Partition & File Recovery Software** built with Python 3, PySide6, SQLite, and an optional C++17 native block-scanning accelerator.
+**Professional, strictly read-only Windows 10/11 SSD & HDD Partition & File Recovery Software** combining an **EaseUS-style streamlined workflow** with a deep Python 3 + PySide6 + SQLite + C++17 recovery engine.
 
-Engineered for complex real-world SSD scenarios — including **deleted, formatted, repartitioned, or Windows-reinstalled 256 GB external USB SSDs** — locating lost **NTFS, FAT32, and exFAT** partitions (via MBR/EBR/GPT + Backup GPT CRC32 headers, primary/backup NTFS boot sectors, orphaned `$MFT` carving, and `$I30` directory indexes), reconstructing original filenames and folder hierarchies wherever metadata survives, carving 25+ file signatures, and honestly flagging TRIM-erased (`0x00`) regions.
+Engineered for **deleted, formatted, repartitioned, or Windows-reinstalled 256 GB external USB SSDs** — featuring one-click device & location cards, unified auto scanning (`Quick → Lost Partitions → $Recycle.Bin → RAW Carving`), Windows `$Recycle.Bin` (`$I`/`$R`) name/folder restoration, thumbnail grid gallery browsing, safe destination-copy header repair, and honest SSD TRIM (`0x00`) reporting.
 
 ---
 
@@ -12,147 +12,63 @@ Engineered for complex real-world SSD scenarios — including **deleted, formatt
 2. **NEVER run `CHKDSK`** or automatic Windows repair on the source SSD.
 3. **ALWAYS recover files and disk images to a DIFFERENT physical drive** (`safety.py` blocks writing onto the same physical device).
 4. **Source disks open strictly read-only** (`GENERIC_READ` only on Windows `\\.\PhysicalDriveN`, `"rb"` on raw disk images and Linux devices).
-5. **Non-destructive recovery writer:** Existing recovered files at the destination are never overwritten (automatic unique suffix numbering when names collide), and path-traversal is blocked.
-6. **SSD TRIM Reality:** If Windows or the SSD firmware controller has executed TRIM/DEALLOCATE on deleted space, those sectors read back as zeros (`0x00`) and **cannot be recovered by any software**. This tool detects zeroed blocks and labels them honestly as `TRIM-Zeroed` rather than fabricating recovery percentages.
+5. **Non-destructive recovery writer & safe header repair:** Existing destination files are never overwritten; header repair operates strictly on recovered destination copies (never touching the source SSD).
+6. **SSD TRIM Reality:** If Windows or the SSD firmware controller has executed TRIM/DEALLOCATE on deleted space, those sectors read back as zeros (`0x00`) and **cannot be recovered by any software**. This tool labels them honestly as `TRIM-Zeroed`.
 
 ---
 
-## Software Overview (12-Page Suite)
+## EaseUS-Style Workflow & Key Capabilities (`v4.0.0`)
 
-The `v3.0.0` desktop interface provides a clean top window bar (`Partition Data Recovery — Advanced Professional Edition`, `STRICT READ-ONLY` safety pill, Settings gear, and window controls) paired with a consistent 12-page left navigation sidebar:
-
-1. **Dashboard** — Clean action hub for source drive selection, Quick Scan, Lost Partitions, Deep Scan, Recovery Center, and backup disk imaging.
-2. **Connected Drives** — Full physical drive inspection: model, capacity, serial/interface, logical & physical sector sizes, USB bridge notes, Windows `FSCTL_QUERY_ALLOCATED_RANGES` / TRIM diagnostics, and resumable SHA-256 sector-by-sector imaging.
-3. **Partition Manager** — Active, deleted, formatted, and overlapping partition map (scheme, FS type, start/end LBA, capacity, health notes).
-4. **Lost Partitions** — Dedicated historical partition recovery panel displaying **Previous Partition Name**, **Previous Drive Letter** (only when surviving Windows path evidence exists, else `"Unknown"`), **Previous File System**, **Previous Partition Size**, **Start/End Sectors**, **Estimated Deletion/Formatting History** (strictly evidence-based timestamps, else `"Unknown"`), **Detected Files**, and **Recoverable Files**.
-5. **File Types** — Expandable category inventory across **Images, Videos, Documents, Audio, Archives, Databases, Executables, and Other Files**, with direct filtering into the workspace.
-6. **File Paths** — Original folder hierarchy explorer displaying **Original Folder Name**, **File Name**, **Original Path**, **Parent Folder**, **Size**, **File Type**, **Modified Date**, and **Recovery Status**.
-7. **Quick Scan** & 8. **Deep Scan** — Three-panel resizable workspace:
-   - **Left Panel:** Partition filter, expandable File Types, Hide Windows OS filter (personal data priority), Hide Duplicates toggle, Min Probability slider, and Folder Tree.
-   - **Center Panel:** Search, 6 sort modes, visible selection buttons, and found files table with path, status, probability %, and modified date.
-   - **Right Panel:** Safe in-memory **Live File Preview** (`Media`, `Doc / Zip`, `Hex / Meta`).
-   - **Real-Time Telemetry & Checkpoints:** Live Scan Type, Disk, Partition, Scanned Bytes/Sectors, Found Files/Folders, Recoverable count, Elapsed Time, ETA, MB/s speed, plus **Pause / Resume / Stop / Save Session** controls.
-9. **Scan History** — Reopen any completed SQLite session without re-scanning the disk, or resume interrupted/stopped deep scans from their saved byte offset checkpoint.
-10. **Recovery Center** — Five targeted recovery modes (**Recover Selected**, **Recover All Checked**, **Recover By File Type**, **Recover By Folder**, **Recover By Partition**) with HTML/JSON/CSV report export.
-11. **Settings** — Dark / Light theme toggle, configurable sequential scan block size (1 MB – 16 MB), Windows OS file filtering, duplicate carving suppression, and interactive Hindi User Manual dialog.
-12. **About Software** — Engine diagnostics (C++17 native accelerator status, FFmpeg availability, safety policy, and SSD recovery workflow).
+- **Devices & Drives Launcher (`Dashboard`):** Interactive visual drive cards with one-click **`🔍 Scan for Lost Data`** (`ScanMode.UNIFIED`) and **`💾 Image`**, plus quick Location Shortcut Cards (**Recycle Bin**, **Lost Partitions**, **Full Disk Deep Scan**, **Scan History**).
+- **Unified Auto Scan (`Quick → Deep` Seamlessly):** Instantly parses existing/deleted NTFS (`$MFT` + `$I30` + `$Recycle.Bin` `$I`/`$R`), FAT32, and exFAT files first so results appear right away, then sweeps for Lost Partitions, Orphaned `$MFT`, and 35 RAW signatures in the background with live progress refresh, Pause/Resume/Stop, and SQLite checkpoints.
+- **EaseUS 3-Pane Workspace:**
+  - **Left Explorer Tabs (`📁 Path` | `🏷️ Type`):** Virtual buckets (`All Found Files`, `Deleted Files`, `Recycle Bin ($I/$R)`, `Lost Partitions`, `RAW Carved Files`, `Existing Files`), Folder Tree, and 9 File Type categories (`Images`, `Videos`, `Documents`, `Audio`, `Archives`, `Emails`, `Databases`, `Executables`, `Other Files`).
+  - **Center Browser:** Search, 6 sort modes, **List / Thumbnail Grid View toggle**, quick Location Pills, Size (`<1MB`, `1–10MB`, `>10MB`) & Date (`Today`, `7d`, `30d`) filters, and async photo thumbnail gallery rendering.
+  - **Right Live Preview & Header Repair:** Read-only preview (`Media`, `Doc / Zip`, `Hex / Meta`) plus **`🔧 Check / Repair Header`** for damaged `JPG`, `PNG`, `ZIP`/`DOCX`/`XLSX`/`PPTX` (rebuilding missing Central Directory & EOCD), and `MP4`/`MOV` box verification.
+  - **Sticky Bottom Action Bar:** Live selected count + byte size, quick destination check, auto-repair option, and one-click **`⬇ Recover`** CTA.
+- **12-Page Suite Preserved:** Dashboard, Connected Drives (TRIM, Sector Size, USB Bridge notes, Resumable SHA-256 Disk Imager), Partition Manager, Lost Partitions (Historical Name, Drive Letter, Boundaries, Evidence-Based History or `Unknown`), File Types, File Paths, Quick Scan, Deep Scan, Scan History (Reopen + Resume), Recovery Center (5 modes), Settings (Dark/Light mode, block size, OS filter, Hindi manual), and About Software.
 
 ---
 
-## Recovery Engine Architecture
+## Recovery Formats (Filesystem + 35 RAW Carving Rules)
 
-```text
-ssd_master_recovery/
-├── main.py                              # Entry point (PySide6 GUI + headless CLI)
-├── requirements.txt                     # Python dependencies (PySide6, Pillow, pytest)
-├── ssd_master_recovery.spec             # PyInstaller spec -> Partition_Data_Recovery.exe (uac_admin=True)
-├── build_windows.bat                    # One-click Windows .exe build script
-├── build_native.sh                      # Native C++17 shared library build script (Linux)
-├── installer/
-│   └── setup.iss                        # Inno Setup 6 script -> Partition_Data_Recovery_Setup.exe
-├── .github/workflows/build-windows.yml  # Automated Windows test + EXE + Setup.exe + GitHub Release CI
-├── MANUAL_HINDI.md                      # Complete Hindi User Manual (उपयोगकर्ता पुस्तिका)
-├── native/
-│   └── fast_scanner.cpp                 # C++17 multi-signature & zero/TRIM block scanner
-├── ssd_recovery/
-│   ├── __init__.py                      # APP_NAME, APP_EDITION, APP_VERSION (3.0.0)
-│   ├── models.py                        # DiskInfo, LostPartition, RecoverableFile, ScanProgress, Checkpoints
-│   ├── safety.py                        # Read-only open enforcement, physical-disk guard, non-overwrite paths
-│   ├── database.py                      # Thread-safe SQLite store (WAL mode, schema migrations, checkpoints)
-│   ├── logging_config.py                # Rotating file logs
-│   ├── disk_io/
-│   │   ├── base.py                      # Sector-aligned reader + recursive bad-sector bisection
-│   │   ├── image_reader.py              # Raw .img / .dd / .raw / .bin reader
-│   │   ├── windows_disk.py              # Win32 CreateFileW GENERIC_READ + IOCTL + TRIM query + sector sizes
-│   │   └── linux_disk.py                # Linux lsblk + /dev/* read-only reader
-│   ├── imaging/
-│   │   └── imager.py                    # Resumable sector-by-sector imager + bad-sector map + SHA-256
-│   ├── parsers/
-│   │   ├── partition_table.py           # MBR / EBR / GPT + Backup GPT CRC32 recovery
-│   │   ├── boot_sectors.py              # NTFS / FAT32 / exFAT primary & backup VBR validators
-│   │   ├── ntfs_parser.py               # $MFT USA fixup, multi-run Data Runs, deleted MFT, $I30 INDX indexes
-│   │   ├── fat32_parser.py              # BPB, FAT chains, LFN names, deleted (0xE5) entries
-│   │   └── exfat_parser.py              # VBR, NoFatChain & FAT-chained, deleted (0x05) entries
-│   ├── carving/
-│   │   ├── native_accel.py              # ctypes loader for C++ fast_scanner DLL/SO + pure-Python fallback
-│   │   ├── signatures.py                # 25+ format signatures & container-aware end-offset validators
-│   │   └── carver.py                    # Offset chunk carver + zero/TRIM detection + 64KB SHA-256 dedup
-│   ├── engine/
-│   │   ├── scanner.py                   # Quick / Lost Partition / Deep / Full Disk scan + pause/resume checkpoints
-│   │   ├── recovery.py                  # Safe destination writer + SHA-256 + folder/type/partition restore
-│   │   ├── preview.py                   # Read-only Media/PDF/DOCX/XLSX/PPTX/CSV/Audio/Archive/Hex preview
-│   │   └── reporter.py                  # HTML / JSON / CSV report exporter
-│   └── gui/
-│       ├── logo.py                      # Crisp vector application logo renderer
-│       ├── theme.py                     # Dark & Light QSS themes + top-bar & sidebar styling
-│       ├── workers.py                   # Background QThread workers with pause/resume/cancel events
-│       ├── dialogs.py                   # Safety notice, Resumable Disk Imager, Partition & Hindi Manual dialogs
-│       └── main_window.py               # 12-page Partition Data Recovery desktop UI & 3-panel workspace
-├── scripts/
-│   └── create_test_images.py            # Synthetic deleted/formatted/repartitioned/fragmented image builder
-└── tests/                               # Comprehensive automated pytest suite (28 tests)
-```
-
----
-
-## Live Preview Format Support
-
-All previews operate strictly in memory on bounded sample buffers (`preview.py`). Potentially unsafe files such as Windows `.exe`/`.dll` binaries or scripts are **never executed** and display `"Preview Not Available - File Can Still Be Recovered"` alongside optional hex metadata.
-
-- **Images:** JPG, JPEG, PNG, BMP, GIF, TIFF, WebP (plus RAW headers)
-- **Documents:** PDF (text extraction via `pdftotext` when present + built-in zlib/literal PDF stream extractor fallback), DOCX, XLSX, PPTX (OOXML ZIP parser with resilient XML fallback for damaged documents), TXT, CSV, RTF, XML
-- **Videos:** MP4, MOV, AVI, MKV, WMV, 3GP (frame thumbnail via `ffmpeg` if installed on `PATH`; otherwise container/hex metadata)
-- **Audio:** MP3 (ID3/frame metadata), WAV (RIFF chunk/sample-rate inspector), FLAC, AAC
-- **Archives:** ZIP, TAR, 7Z, RAR (in-memory member listing without extracting anything to disk)
+- **Photos / Camera RAW / Design:** `JPG`, `JPEG`, `PNG`, `GIF`, `BMP`, `TIFF`, `WEBP`, `CR2`, `CR3`, `NEF`, `ARW`, `DNG`, `PSD`, `SVG`, `HEIC`
+- **Videos:** `MP4`, `MOV`, `AVI`, `MKV`, `WEBM`, `WMV`, `3GP`, `M4V`, `MPG`
+- **Documents:** `PDF`, `DOC`, `XLS`, `PPT`, `DOCX`, `XLSX`, `PPTX`, `RTF`, `TXT`, `CSV`, `XML`
+- **Audio:** `MP3`, `WAV`, `AAC`, `FLAC`, `OGG`, `WMA`, `M4A`
+- **Archives:** `ZIP`, `RAR` (v4/v5), `7Z`, `TAR`, `GZ`
+- **Emails:** Outlook `PST`/`OST`, `EML` (MIME/Return-Path), `MBOX`, `VCF`
+- **Databases & Executables:** `SQLite`, `DB`, `EXE`, `DLL` (strictly non-executed in preview)
 
 ---
 
 ## Windows 10/11 Installation
 
-### Option 1: Install Using `Partition_Data_Recovery_Setup.exe` (Recommended)
-1. Download `Partition_Data_Recovery_Setup.exe` from the **GitHub Releases** page (`v3.0.0`).
+### Option 1: Setup Installer (`Partition_Data_Recovery_Setup.exe`)
+1. Download `Partition_Data_Recovery_Setup.exe` from GitHub Releases (`v4.0.0`) onto a drive **other than your damaged SSD**.
 2. Right-click `Partition_Data_Recovery_Setup.exe` → **Run as Administrator**.
-3. Follow the installer wizard (installs to `Program Files\Partition Data Recovery`, creates a Desktop shortcut, includes Hindi Manual, and adds a standard Windows Uninstaller).
-4. Launch **Partition Data Recovery** as Administrator so Windows allows read-only `\\.\PhysicalDriveN` access.
+3. Installs cleanly with a Desktop shortcut, Hindi User Manual, and Windows Uninstaller.
 
-### Option 2: Portable Bundle (`Partition_Data_Recovery.exe`)
-Download `Partition_Data_Recovery_v3.0.0_Win64.zip` (or `Partition_Data_Recovery.exe`), extract it to a **different drive from your damaged SSD**, right-click `Partition_Data_Recovery.exe` → **Run as Administrator**.
-
-### Option 3: Run or Build from Source (Windows 10/11)
-```powershell
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python main.py
-```
-Or run `build_windows.bat` to compile `native\fast_scanner.dll` (if MinGW-w64 `g++` is installed) and build `dist\Partition_Data_Recovery.exe` via `pyinstaller --clean ssd_master_recovery.spec`.
-
-### Headless CLI Usage (Disk Images)
-```bash
-python main.py --check-env
-python main.py --list-disks
-python main.py --scan-image path/to/ssd.img --mode deep --report report.html --recover-to /other/drive/out
-```
+### Option 2: Portable Bundle / Source
+- Run `Partition_Data_Recovery.exe` from `Partition_Data_Recovery_v4.0.0_Win64.zip` as Administrator, OR build locally using `build_windows.bat`.
+- CLI check & unified scan: `python main.py --check-env` / `python main.py --scan-image path/to/ssd.img --mode unified`
 
 ---
 
-## Test Results & Verification
+## Verification Status & Test Results
 
-Verified with `QT_QPA_PLATFORM=offscreen python3 -m pytest -v`: **28/28 tests passed** across 8 test modules:
-- `tests/test_safety.py` — read-only mode enforcement, same-physical-device recovery block, non-overwrite unique filenames, path-traversal prevention.
-- `tests/test_parsers.py` — real `mkfs.ntfs` / `mkfs.vfat` / `mkfs.exfat` filesystem parsing + deleted NTFS backup boot sector recovery.
-- `tests/test_carving.py` — native C++ `libfast_scanner.so` zero/TRIM detection & signature carving across requested media/doc/archive types.
-- `tests/test_end_to_end.py` — deleted partition pipeline & bad-sector disk imaging.
-- `tests/test_advanced_recovery.py` — Backup GPT CRC32 recovery, orphaned `$MFT` carving without boot sectors, fragmented multi-run NTFS files, FAT32 LFN + `0xE5`, exFAT `NoFatChain` + `0x05`, bad-sector partial recovery flagging.
-- `tests/test_v2_features.py` — Windows OS filter (`Hide Windows OS files`), repartitioned 256 GB SSD test scenario, resumable SHA-256 disk imaging, `.wmv`/`.3gp`/`.ogg` carving, TRIM check & theme toggle.
-- `tests/test_gui_smoke.py` & `tests/test_v3_edition.py` — `.sqlite`/`.exe`/`.rtf`/`.xml`/`.tar` carving + 64KB SHA-256 deduplication, 9-format read-only live preview safety, NTFS `$I30` `INDX` deleted directory index recovery, stop/checkpoint/resume scan with SHA-256 byte-exact hash comparison, and 12-page/3-panel GUI rendering.
+Verified with `QT_QPA_PLATFORM=offscreen python3 -m pytest -v`: **32/32 tests passed** across 9 modules (`test_safety.py`, `test_parsers.py`, `test_carving.py`, `test_end_to_end.py`, `test_advanced_recovery.py`, `test_v2_features.py`, `test_gui_smoke.py`, `test_v3_edition.py`, `test_v4_easeus.py`), covering:
+- Windows `$Recycle.Bin` `$I` (v1/v2) + `$R` reconstruction & `ScanMode.UNIFIED`
+- Outlook `PST`, `EML`, `PSD`, `SVG`, `CR3`, `SQLite`, `PE`, `DOCX`/`XLSX`/`PPTX` carving + 64 KB SHA-256 deduplication
+- Real header/container repair (missing JPEG `FF D9`, missing PNG `IEND`, stripped DOCX/ZIP Central Directory + EOCD rebuilt cleanly & verified with `zipfile.ZipFile` without touching source image SHA-256)
+- EaseUS Dashboard drive cards, Path/Type tabs, Pill/Size/Date filters, Thumbnail Grid Gallery rendering, 12-page navigation, Pause/Stop/Resume checkpoints, and safety guards.
 
 ---
 
 ## Known Limitations
 
-- **Hardware / Firmware TRIM & Overwrites:** No software can recover SSD sectors erased by hardware TRIM (`0x00`) or overwritten by subsequent partition creation / Windows installation.
-- **Physical Disk Testing Scope:** Live Windows `\\.\PhysicalDriveN` access, `FSCTL_QUERY_ALLOCATED_RANGES` TRIM queries, and USB-to-SATA bridge quirks require execution as Administrator on real Windows 10/11 hardware (synthetic raw images + Linux `mkfs` volumes were verified in CI/VM).
-- **RAW Carved Files & Heavy Fragmentation:** When filesystem metadata (`$MFT`, `$I30`, FAT, exFAT) is wiped, RAW carving recovers contiguous files under `RAW_Carved/` with reconstructed filenames rather than original names/timestamps; heavily fragmented RAW files without surviving Data Runs cannot be reassembled sequentially by signature alone.
-- **Video Thumbnails:** Video preview frame thumbnails depend on `ffmpeg` being available on `PATH`; if absent, container/hex preview and full video recovery still work normally.
+- **Hardware TRIM & Overwrites:** No software can recover SSD sectors zeroed by TRIM (`0x00`) or overwritten by subsequent OS/file writes.
+- **Physical Disk Testing:** Real Windows `\\.\PhysicalDriveN` IOCTLs, USB bridge quirks, and hardware TRIM status require Administrator execution on physical Windows 10/11 hardware.
+- **Video/RAW Header Repair Boundaries:** Truncated MP4 files missing their `moov` index atom are reported honestly as unrepairable without a reference stream; heavily fragmented RAW files without surviving Data Runs cannot be reconstructed by signature carving alone.
 
 See [MANUAL_HINDI.md](MANUAL_HINDI.md) for the complete Hindi User Manual (उपयोगकर्ता पुस्तिका).

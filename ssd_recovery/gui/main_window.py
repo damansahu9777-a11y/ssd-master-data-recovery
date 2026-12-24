@@ -1,4 +1,4 @@
-"""Partition Data Recovery — Advanced Professional Edition PySide6 Desktop UI."""
+"""Partition Data Recovery — EaseUS-Style Professional Edition PySide6 Desktop UI."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPixmap
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -22,11 +22,14 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizeGrip,
     QSlider,
     QSplitter,
@@ -47,9 +50,11 @@ from ..database import RecoveryDatabase
 from ..disk_io import check_trim_status, enumerate_disks, inspect_image_file, open_disk_readonly
 from ..engine import (
     PreviewData,
+    attempt_file_repair,
     export_csv_report,
     export_html_report,
     export_json_report,
+    read_file_sample,
 )
 from ..imaging import verify_image_sha256
 from ..logging_config import get_log_file_path, get_ui_log_handler
@@ -69,7 +74,7 @@ from ..safety import is_admin, verify_safe_destination
 from .dialogs import DiskImageDialog, HindiGuideDialog, show_safety_checklist_dialog
 from .logo import create_app_icon, create_app_pixmap
 from .theme import get_stylesheet
-from .workers import PreviewWorker, RecoveryWorker, ScanWorker
+from .workers import PreviewWorker, RecoveryWorker, ScanWorker, ThumbBatchWorker
 
 logger = logging.getLogger("ssd_recovery.gui")
 
@@ -96,6 +101,7 @@ CATEGORY_ORDER = [
     FileCategory.DOCUMENTS.value,
     FileCategory.AUDIO.value,
     FileCategory.ARCHIVES.value,
+    FileCategory.EMAILS.value,
     FileCategory.DATABASES.value,
     FileCategory.EXECUTABLES.value,
     FileCategory.OTHER.value,
@@ -134,7 +140,7 @@ class _TopTitleBar(QFrame):
 
 
 class MainWindow(QMainWindow):
-    """Partition Data Recovery — 12-page desktop workspace with 3-panel scan & live preview."""
+    """Partition Data Recovery — 12-page desktop workspace with EaseUS-style 3-panel scan & live preview."""
 
     def __init__(self, db_path: str | Path | None = None):
         super().__init__()
@@ -145,16 +151,24 @@ class MainWindow(QMainWindow):
         self.current_files: List[RecoverableFile] = []
         self.current_partitions: List[LostPartition] = []
         self.checked_file_ids: set[int] = set()
+        self.checked_file_sizes: Dict[int, int] = {}
 
         self.current_category = "All"
         self.current_extension: Optional[str] = None
         self.current_folder_filter = ""
         self.current_partition_filter: Optional[int] = None
+        self.current_bucket_filter = "all"
+        self.current_size_filter = "all"
+        self.current_date_filter = "all"
+        self.view_mode = "list"
         self.last_scan_progress: Optional[ScanProgress] = None
 
         self.scan_worker: Optional[ScanWorker] = None
         self.recovery_worker: Optional[RecoveryWorker] = None
         self.preview_worker: Optional[PreviewWorker] = None
+        self.thumb_worker: Optional[ThumbBatchWorker] = None
+        self.live_refresh_timer = QTimer(self)
+        self.live_refresh_timer.timeout.connect(self._on_live_scan_tick)
 
         self.current_theme = self.db.get_setting("theme", "dark") or "dark"
         self.default_block_size = int(self.db.get_setting("block_size", str(4 * 1024 * 1024)) or (4 * 1024 * 1024))
@@ -343,18 +357,18 @@ class MainWindow(QMainWindow):
 
         self.pages.setCurrentIndex(self.page_indices[page_key])
 
-    # ── Page 1: Clean Dashboard ────────────────────────────────────────
+    # ── Page 1: Clean EaseUS-Style Home Dashboard ──────────────────────
 
     def _build_page_dashboard(self) -> QWidget:
         page = QWidget()
         v = QVBoxLayout(page)
-        v.setContentsMargins(20, 16, 20, 16)
-        v.setSpacing(14)
+        v.setContentsMargins(18, 14, 18, 14)
+        v.setSpacing(12)
 
-        hdr = QLabel("Partition Data Recovery — Workspace")
+        hdr = QLabel("Select a Location to Start Data Recovery")
         hdr.setObjectName("SectionTitle")
         sub = QLabel(
-            "Simple, safe read-only recovery for deleted, formatted, and repartitioned SSD/HDD volumes."
+            "One-click strictly read-only recovery across SSDs, HDDs, External USB drives, $Recycle.Bin, and Lost Partitions."
         )
         sub.setObjectName("MutedText")
         v.addWidget(hdr)
@@ -364,7 +378,7 @@ class MainWindow(QMainWindow):
         sb = QFrame()
         sb.setObjectName("SafetyBanner")
         sh = QHBoxLayout(sb)
-        sh.setContentsMargins(12, 8, 12, 8)
+        sh.setContentsMargins(12, 7, 12, 7)
         sl = QLabel(
             "⚠ SAFETY: Source SSDs remain strictly READ-ONLY. Never format, initialize, or save recovered files back onto the source SSD."
         )
@@ -373,14 +387,14 @@ class MainWindow(QMainWindow):
         sh.addWidget(sl)
         v.addWidget(sb)
 
-        # Active Source Drive selector card
+        # Quick device switcher + disk image toolbar (keeps dash_disk_combo synced!)
         src_card = QFrame()
         src_card.setObjectName("DashCard")
         sr = QHBoxLayout(src_card)
-        sr.setContentsMargins(16, 12, 16, 12)
-        sr.setSpacing(10)
+        sr.setContentsMargins(14, 9, 14, 9)
+        sr.setSpacing(8)
 
-        sr.addWidget(QLabel("<b>Active Source Device:</b>"))
+        sr.addWidget(QLabel("<b>Active Device:</b>"))
         self.dash_disk_combo = QComboBox()
         self.dash_disk_combo.currentIndexChanged.connect(self._on_dash_disk_combo)
         sr.addWidget(self.dash_disk_combo, 1)
@@ -391,45 +405,61 @@ class MainWindow(QMainWindow):
         img_btn.clicked.connect(self._open_disk_image)
         bkp_btn = QPushButton("💾 Backup Image")
         bkp_btn.clicked.connect(self._create_disk_image)
+        auto_btn = QPushButton("⚡ Scan Selected Device")
+        auto_btn.setObjectName("PrimaryBtn")
+        auto_btn.clicked.connect(lambda: self._navigate_and_scan(ScanMode.UNIFIED, "deep_scan"))
         sr.addWidget(ref_btn)
         sr.addWidget(img_btn)
         sr.addWidget(bkp_btn)
+        sr.addWidget(auto_btn)
         v.addWidget(src_card)
 
-        # 4 Clean Action Launch Cards (not overloaded)
-        grid = QGridLayout()
-        grid.setSpacing(12)
-        actions = [
-            ("⚡ Quick Scan", "Inspect GPT/MBR tables and recover active/deleted NTFS, FAT32, exFAT files.", "PrimaryBtn", lambda: self._navigate_and_scan(ScanMode.QUICK, "quick_scan")),
-            ("🔎 Lost Partitions", "Find deleted/formatted partitions, backup boot sectors & orphaned $MFT history.", "WarningBtn", lambda: self._navigate_and_scan(ScanMode.LOST_PARTITION, "lost_partitions")),
-            ("🧬 Deep Scan (Full Recovery)", "Sequential sector scan + lost partitions + NTFS $I30 + RAW file signature carving.", "PrimaryBtn", lambda: self._navigate_and_scan(ScanMode.DEEP, "deep_scan")),
-            ("⬇️ Recovery Center", "Restore selected files, folders, file types, or partitions safely to another drive.", "SuccessBtn", lambda: self._navigate_to("recovery_center")),
+        # Section 1: Visual Connected Drives Grid (EaseUS Devices and Drives)
+        v.addWidget(QLabel("<b>Devices and Drives</b>"))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        drives_host = QWidget()
+        self.dash_drives_layout = QGridLayout(drives_host)
+        self.dash_drives_layout.setContentsMargins(0, 0, 0, 0)
+        self.dash_drives_layout.setSpacing(10)
+        scroll.setWidget(drives_host)
+        v.addWidget(scroll, 1)
+
+        # Section 2: Specify a Location (EaseUS Shortcut Cards)
+        v.addWidget(QLabel("<b>Specify a Recovery Location</b>"))
+        loc_row = QHBoxLayout()
+        loc_row.setSpacing(10)
+        loc_items = [
+            ("♻️ Recycle Bin ($I/$R)", "Restore Windows deleted files with original names & folders.", "PrimaryBtn", self._start_recycle_bin_scan),
+            ("🔎 Lost Partitions", "Find deleted/formatted NTFS/FAT32/exFAT & Backup GPT volumes.", "WarningBtn", lambda: self._navigate_and_scan(ScanMode.LOST_PARTITION, "lost_partitions")),
+            ("🧬 Full Disk Deep Scan", "Sequential block scan + RAW signature carving across all sectors.", "PrimaryBtn", lambda: self._navigate_and_scan(ScanMode.FULL_DISK, "deep_scan")),
+            ("🕘 Scan History / Resume", "Reopen previous scans instantly without re-scanning your SSD.", "SuccessBtn", lambda: self._navigate_to("scan_history")),
         ]
-        for idx, (title_t, desc_t, btn_obj, cb) in enumerate(actions):
-            card = QFrame()
-            card.setObjectName("DashCard")
-            cv = QVBoxLayout(card)
-            cv.setContentsMargins(16, 14, 16, 14)
-            cv.setSpacing(8)
-            tl = QLabel(f"<b>{title_t}</b>")
-            tl.setStyleSheet("font-size:15px;")
-            dl = QLabel(desc_t)
-            dl.setObjectName("MutedText")
-            dl.setWordWrap(True)
-            btn = QPushButton(f"Open {title_t.split(' ', 1)[1]}")
-            btn.setObjectName(btn_obj)
-            btn.clicked.connect(cb)
-            cv.addWidget(tl)
-            cv.addWidget(dl, 1)
-            cv.addWidget(btn)
-            grid.addWidget(card, idx // 2, idx % 2)
-        v.addLayout(grid)
+        for l_title, l_desc, btn_style, cb in loc_items:
+            lc = QFrame()
+            lc.setObjectName("LocationCard")
+            lv = QVBoxLayout(lc)
+            lv.setContentsMargins(12, 10, 12, 10)
+            lv.setSpacing(5)
+            lt = QLabel(f"<b>{l_title}</b>")
+            ld = QLabel(l_desc)
+            ld.setObjectName("MutedText")
+            ld.setWordWrap(True)
+            lb = QPushButton("Open / Scan →")
+            lb.setObjectName(btn_style)
+            lb.clicked.connect(cb)
+            lv.addWidget(lt)
+            lv.addWidget(ld, 1)
+            lv.addWidget(lb)
+            loc_row.addWidget(lc, 1)
+        v.addLayout(loc_row)
 
         # Minimal Session Status Strip (keeps kpi_labels synced cleanly)
         stat_card = QFrame()
         stat_card.setObjectName("DashCard")
         st_l = QHBoxLayout(stat_card)
-        st_l.setContentsMargins(16, 10, 16, 10)
+        st_l.setContentsMargins(14, 8, 14, 8)
         for key, label, init_val in [
             ("drives", "Drives", "0"),
             ("partitions", "Partitions", "0"),
@@ -448,8 +478,6 @@ class MainWindow(QMainWindow):
             st_l.addLayout(box, 1)
             self.kpi_labels[key] = val_lbl
         v.addWidget(stat_card)
-
-        v.addStretch()
         return page
 
     # ── Page 2: Connected Drives ───────────────────────────────────────
@@ -694,19 +722,22 @@ class MainWindow(QMainWindow):
             ch.addWidget(self.lost_part_btn)
             self._quick_scan_host = v
         else:
-            ch.addWidget(QLabel("<b>🧬 Deep Scan</b> — Full Sector, Lost Volumes, NTFS $I30 & RAW Carving"))
+            ch.addWidget(QLabel("<b>🧬 EaseUS-Style Unified / Deep Recovery</b> — Auto Metadata + $Recycle.Bin + $I30 + RAW"))
             ch.addWidget(QLabel("Block:"))
             self.block_combo = QComboBox()
             self.block_combo.addItems(["1 MB", "4 MB", "8 MB"])
             idx = {1048576: 0, 4194304: 1, 8388608: 2}.get(self.default_block_size, 1)
             self.block_combo.setCurrentIndex(idx)
             ch.addWidget(self.block_combo)
-            self.deep_scan_btn = QPushButton("🧬 Start Deep Scan")
-            self.deep_scan_btn.setObjectName("PrimaryBtn")
+            self.unified_scan_btn = QPushButton("⚡ Auto Unified Scan")
+            self.unified_scan_btn.setObjectName("PrimaryBtn")
+            self.unified_scan_btn.clicked.connect(lambda: self._start_scan(ScanMode.UNIFIED))
+            self.deep_scan_btn = QPushButton("🧬 Deep Scan")
             self.deep_scan_btn.clicked.connect(lambda: self._start_scan(ScanMode.DEEP))
-            self.full_disk_btn = QPushButton("💽 Full Disk Scan")
+            self.full_disk_btn = QPushButton("💽 Full Disk")
             self.full_disk_btn.clicked.connect(lambda: self._start_scan(ScanMode.FULL_DISK))
             ch.addStretch()
+            ch.addWidget(self.unified_scan_btn)
             ch.addWidget(self.deep_scan_btn)
             ch.addWidget(self.full_disk_btn)
             self._deep_scan_host = v
@@ -764,24 +795,94 @@ class MainWindow(QMainWindow):
         split.addWidget(self._build_workspace_left_panel())
         split.addWidget(self._build_workspace_center_panel())
         split.addWidget(self._build_workspace_right_panel())
-        split.setSizes([255, 620, 325])
+        split.setSizes([258, 632, 310])
         root.addWidget(split, 1)
+
+        # Sticky EaseUS Bottom Recovery Bar
+        sticky = QFrame()
+        sticky.setObjectName("StickyRecoverBar")
+        sr = QHBoxLayout(sticky)
+        sr.setContentsMargins(12, 7, 12, 7)
+        sr.setSpacing(10)
+
+        self.sticky_sel_lbl = QLabel("Selected: <b>0 file(s)</b> (0 B)")
+        self.ws_dest_lbl = QLabel("Destination: Not set (Another physical drive required)")
+        self.ws_dest_lbl.setObjectName("MutedText")
+        ws_browse = QPushButton("📂 Save To...")
+        ws_browse.clicked.connect(self._choose_destination)
+        self.ws_repair_chk = QCheckBox("Repair Headers")
+        self.ws_repair_chk.setToolTip("Attempt safe JPG/PNG/ZIP/DOCX header repair on recovered copies")
+        self.ws_repair_chk.setChecked(True)
+        self.sticky_recover_btn = QPushButton("⬇ Recover / Options...")
+        self.sticky_recover_btn.setObjectName("BigRecoverBtn")
+        self.sticky_recover_btn.clicked.connect(self._quick_recover_from_workspace)
+
+        sr.addWidget(self.sticky_sel_lbl)
+        sr.addWidget(self.ws_dest_lbl, 1)
+        sr.addWidget(ws_browse)
+        sr.addWidget(self.ws_repair_chk)
+        sr.addWidget(self.sticky_recover_btn)
+        root.addWidget(sticky)
         return wrap
 
     def _build_workspace_left_panel(self) -> QWidget:
         card = QFrame()
         card.setObjectName("Card")
         v = QVBoxLayout(card)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(5)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(4)
 
-        v.addWidget(QLabel("<b>Partitions Filter</b>"))
+        tabs = QTabWidget()
+
+        # Tab 1: Path (EaseUS Virtual Buckets + Folder Tree)
+        path_tab = QWidget()
+        pv = QVBoxLayout(path_tab)
+        pv.setContentsMargins(6, 6, 6, 6)
+        pv.setSpacing(4)
+
+        pv.addWidget(QLabel("<b>Partition</b>"))
         self.ws_part_combo = QComboBox()
         self.ws_part_combo.addItem("All Partitions", None)
         self.ws_part_combo.currentIndexChanged.connect(self._on_ws_part_changed)
-        v.addWidget(self.ws_part_combo)
+        pv.addWidget(self.ws_part_combo)
 
-        v.addWidget(QLabel("<b>File Types</b>"))
+        pv.addWidget(QLabel("<b>Locations</b>"))
+        self.bucket_group = QButtonGroup(self)
+        self.bucket_group.setExclusive(True)
+        self.bucket_buttons: Dict[str, QPushButton] = {}
+        buckets = [
+            ("all", "📁 All Found Files"),
+            ("deleted", "🗑️ Deleted Files"),
+            ("recycle_bin", "♻️ Recycle Bin ($I/$R)"),
+            ("lost_partition", "🔎 Lost Partitions"),
+            ("raw_carved", "🧬 RAW Carved Files"),
+            ("existing", "📄 Existing Files"),
+        ]
+        for bkey, btxt in buckets:
+            bb = QPushButton(btxt)
+            bb.setObjectName("BucketBtn")
+            bb.setCheckable(True)
+            if bkey == "all":
+                bb.setChecked(True)
+            bb.clicked.connect(lambda _c, k=bkey: self._set_bucket_filter(k))
+            self.bucket_group.addButton(bb)
+            self.bucket_buttons[bkey] = bb
+            pv.addWidget(bb)
+
+        pv.addWidget(QLabel("<b>Folder Tree</b>"))
+        self.folder_tree = QTreeWidget()
+        self.folder_tree.setHeaderLabels(["Folder", "Files"])
+        self.folder_tree.setColumnWidth(0, 150)
+        self.folder_tree.itemClicked.connect(self._on_folder_clicked)
+        pv.addWidget(self.folder_tree, 1)
+        tabs.addTab(path_tab, "📁 Path")
+
+        # Tab 2: Type (Categories + Filter Options)
+        type_tab = QWidget()
+        tv = QVBoxLayout(type_tab)
+        tv.setContentsMargins(6, 6, 6, 6)
+        tv.setSpacing(4)
+
         self.filter_group = QButtonGroup(self)
         self.filter_group.setExclusive(True)
         self.filter_buttons: Dict[str, QPushButton] = {}
@@ -795,21 +896,21 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _c, k=cat_key: self._set_category_filter(k))
             self.filter_group.addButton(btn)
             self.filter_buttons[cat_key] = btn
-            v.addWidget(btn)
+            tv.addWidget(btn)
 
         self.hide_os_chk = QCheckBox("Hide Windows OS files")
         self.hide_os_chk.setChecked(self.db.get_setting("hide_os_files", "1") != "0")
         self.hide_os_chk.stateChanged.connect(self._on_hide_os_changed)
-        v.addWidget(self.hide_os_chk)
+        tv.addWidget(self.hide_os_chk)
 
         self.hide_dups_chk = QCheckBox("Hide duplicate carved files")
         self.hide_dups_chk.setChecked(self.db.get_setting("hide_duplicates", "0") == "1")
         self.hide_dups_chk.stateChanged.connect(self._reload_files_table)
-        v.addWidget(self.hide_dups_chk)
+        tv.addWidget(self.hide_dups_chk)
 
         self.deleted_only_chk = QCheckBox("Deleted files only")
         self.deleted_only_chk.stateChanged.connect(self._reload_files_table)
-        v.addWidget(self.deleted_only_chk)
+        tv.addWidget(self.deleted_only_chk)
 
         pr = QHBoxLayout()
         self.prob_lbl = QLabel("Min Prob: 0%")
@@ -819,14 +920,11 @@ class MainWindow(QMainWindow):
         self.prob_slider.valueChanged.connect(self._on_prob_slider)
         pr.addWidget(self.prob_lbl)
         pr.addWidget(self.prob_slider)
-        v.addLayout(pr)
+        tv.addLayout(pr)
+        tv.addStretch()
+        tabs.addTab(type_tab, "🏷️ Type")
 
-        v.addWidget(QLabel("<b>File Paths / Folder Tree</b>"))
-        self.folder_tree = QTreeWidget()
-        self.folder_tree.setHeaderLabels(["Folder", "Files"])
-        self.folder_tree.setColumnWidth(0, 155)
-        self.folder_tree.itemClicked.connect(self._on_folder_clicked)
-        v.addWidget(self.folder_tree, 1)
+        v.addWidget(tabs, 1)
         return card
 
     def _build_workspace_center_panel(self) -> QWidget:
@@ -836,16 +934,17 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(6)
 
+        # Row 1: Search, Sort & List/Gallery Toggle
         tools_top = QHBoxLayout()
         tools_top.setSpacing(6)
         self.search_edit = QLineEdit()
-        self.search_edit.setMinimumWidth(180)
+        self.search_edit.setMinimumWidth(160)
         self.search_edit.setPlaceholderText("Search filename, original path, or notes...")
         self.search_edit.textChanged.connect(self._reload_files_table)
 
         self.sort_combo = QComboBox()
         self.sort_combo.addItems([
-            "Sort: Probability (High→Low)",
+            "Sort: Probability ↓",
             "Sort: Size (Large→Small)",
             "Sort: Name (A→Z)",
             "Sort: Category",
@@ -853,25 +952,74 @@ class MainWindow(QMainWindow):
             "Sort: Disk Offset",
         ])
         self.sort_combo.currentIndexChanged.connect(self._reload_files_table)
+
+        self.list_view_btn = QPushButton("☰ List")
+        self.list_view_btn.setCheckable(True)
+        self.list_view_btn.setChecked(True)
+        self.list_view_btn.setObjectName("PillBtn")
+        self.list_view_btn.clicked.connect(lambda: self._set_view_mode("list"))
+
+        self.grid_view_btn = QPushButton("⊞ Thumbnails")
+        self.grid_view_btn.setCheckable(True)
+        self.grid_view_btn.setObjectName("PillBtn")
+        self.grid_view_btn.clicked.connect(lambda: self._set_view_mode("grid"))
+
         tools_top.addWidget(self.search_edit, 1)
         tools_top.addWidget(self.sort_combo, 0)
+        tools_top.addWidget(self.list_view_btn, 0)
+        tools_top.addWidget(self.grid_view_btn, 0)
         v.addLayout(tools_top)
 
+        # Row 2: EaseUS Location Filter Pills
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(4)
+        self.pill_group = QButtonGroup(self)
+        self.pill_group.setExclusive(True)
+        self.pill_buttons: Dict[str, QPushButton] = {}
+        for pk, ptxt in [
+            ("all", "All"),
+            ("deleted", "Deleted"),
+            ("recycle_bin", "Recycle Bin"),
+            ("lost_partition", "Lost Part."),
+            ("raw_carved", "RAW"),
+        ]:
+            pb = QPushButton(ptxt)
+            pb.setObjectName("PillBtn")
+            pb.setCheckable(True)
+            if pk == "all":
+                pb.setChecked(True)
+            pb.clicked.connect(lambda _c, k=pk: self._set_bucket_filter(k))
+            self.pill_group.addButton(pb)
+            self.pill_buttons[pk] = pb
+            pills_row.addWidget(pb)
+        pills_row.addStretch(1)
+        v.addLayout(pills_row)
+
+        # Row 3: Size, Date & Selection Actions
         tools_actions = QHBoxLayout()
         tools_actions.setSpacing(6)
-        chk_btn = QPushButton("Check Visible")
+        self.size_filter_combo = QComboBox()
+        self.size_filter_combo.addItems(["Size: Any", "< 1 MB", "1 MB – 10 MB", "> 10 MB"])
+        self.size_filter_combo.currentIndexChanged.connect(self._on_size_filter_changed)
+
+        self.date_filter_combo = QComboBox()
+        self.date_filter_combo.addItems(["Date: Any", "Today", "Last 7 Days", "Last 30 Days"])
+        self.date_filter_combo.currentIndexChanged.connect(self._on_date_filter_changed)
+
+        chk_btn = QPushButton("✓ Check Visible")
         chk_btn.clicked.connect(lambda: self._bulk_check_visible(True))
         unchk_btn = QPushButton("Uncheck")
         unchk_btn.clicked.connect(lambda: self._bulk_check_visible(False))
-        rec_sel_quick = QPushButton("⬇ Recover Checked")
-        rec_sel_quick.setObjectName("SuccessBtn")
-        rec_sel_quick.clicked.connect(lambda: self._navigate_to("recovery_center"))
 
+        tools_actions.addWidget(self.size_filter_combo)
+        tools_actions.addWidget(self.date_filter_combo)
+        tools_actions.addStretch(1)
         tools_actions.addWidget(chk_btn)
         tools_actions.addWidget(unchk_btn)
-        tools_actions.addStretch(1)
-        tools_actions.addWidget(rec_sel_quick)
         v.addLayout(tools_actions)
+
+        # Stacked Results: List Table <-> Thumbnail Grid Gallery
+        self.results_stack = QStackedWidget()
 
         self.files_table = QTableWidget(0, 8)
         self.files_table.setHorizontalHeaderLabels([
@@ -891,7 +1039,21 @@ class MainWindow(QMainWindow):
         self.files_table.setColumnWidth(6, 54)
         self.files_table.itemChanged.connect(self._on_file_check_changed)
         self.files_table.itemSelectionChanged.connect(self._on_file_selected)
-        v.addWidget(self.files_table, 1)
+        self.results_stack.addWidget(self.files_table)
+
+        self.thumb_grid = QListWidget()
+        self.thumb_grid.setObjectName("ThumbGrid")
+        self.thumb_grid.setViewMode(QListWidget.ViewMode.IconMode)
+        self.thumb_grid.setIconSize(QSize(112, 92))
+        self.thumb_grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.thumb_grid.setMovement(QListWidget.Movement.Static)
+        self.thumb_grid.setWordWrap(True)
+        self.thumb_grid.setSpacing(6)
+        self.thumb_grid.itemChanged.connect(self._on_thumb_item_changed)
+        self.thumb_grid.itemSelectionChanged.connect(self._on_thumb_item_selected)
+        self.results_stack.addWidget(self.thumb_grid)
+
+        v.addWidget(self.results_stack, 1)
 
         self.table_info_lbl = QLabel("No scan results loaded yet.")
         self.table_info_lbl.setObjectName("MutedText")
@@ -936,6 +1098,11 @@ class MainWindow(QMainWindow):
             "font-size:11px; border:1px solid #30363d; border-radius:6px; padding:8px;"
         )
         v.addWidget(self.preview_meta)
+
+        self.repair_preview_btn = QPushButton("🔧 Check / Repair Header")
+        self.repair_preview_btn.setToolTip("Inspect or repair damaged JPG/PNG/ZIP/DOCX/MP4 headers safely onto another drive")
+        self.repair_preview_btn.clicked.connect(self._check_or_repair_previewed_file)
+        v.addWidget(self.repair_preview_btn)
         return card
 
     # ── Page 9: Scan History ───────────────────────────────────────────
@@ -1012,6 +1179,12 @@ class MainWindow(QMainWindow):
         drow.addWidget(self.browse_dest_btn)
         drow.addWidget(self.preserve_folders_chk)
         dv.addLayout(drow)
+
+        self.attempt_repair_chk = QCheckBox(
+            "Attempt safe header repair on damaged JPG / PNG / ZIP / DOCX / XLSX / PPTX copies (source SSD stays strictly untouched)"
+        )
+        self.attempt_repair_chk.setChecked(True)
+        dv.addWidget(self.attempt_repair_chk)
 
         self.dest_safety_lbl = QLabel("Safety check: select a source disk and destination folder.")
         self.dest_safety_lbl.setObjectName("MutedText")
@@ -1263,6 +1436,76 @@ class MainWindow(QMainWindow):
             self.drives_table.clearSelection()
             self.drives_table.selectRow(0)
             self._on_disk_selected()
+        else:
+            self._rebuild_dashboard_drive_cards()
+
+    def _rebuild_dashboard_drive_cards(self) -> None:
+        if not hasattr(self, "dash_drives_layout"):
+            return
+        while self.dash_drives_layout.count():
+            item = self.dash_drives_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        if not self.disks:
+            empty_lbl = QLabel("No drives connected yet. Click 'Open .img' or 'Refresh'.")
+            empty_lbl.setObjectName("MutedText")
+            self.dash_drives_layout.addWidget(empty_lbl, 0, 0)
+            return
+
+        for idx, d in enumerate(self.disks):
+            is_sel = self.selected_disk is not None and d.device_id == self.selected_disk.device_id
+            card = QFrame()
+            card.setObjectName("DriveCardSelected" if is_sel else "DriveCard")
+            cv = QVBoxLayout(card)
+            cv.setContentsMargins(14, 12, 14, 12)
+            cv.setSpacing(6)
+
+            top_row = QHBoxLayout()
+            icon_tag = "🗂️ IMG" if d.is_image else ("⚡ SSD" if "SSD" in d.media_type else "💽 HDD")
+            badge = QLabel(f"<b>{icon_tag}</b>")
+            badge.setStyleSheet("color:#58a6ff; font-size:12px;")
+            name_lbl = QLabel(f"<b>{d.model}</b>")
+            name_lbl.setStyleSheet("font-size:14px;")
+            cap_lbl = QLabel(f"<b>{format_bytes(d.size_bytes)}</b>")
+            cap_lbl.setObjectName("StatBig")
+            top_row.addWidget(badge)
+            top_row.addWidget(name_lbl, 1)
+            top_row.addWidget(cap_lbl)
+            cv.addLayout(top_row)
+
+            mounts = ", ".join(d.mount_points) if d.mount_points else "Unallocated / Raw"
+            info_lbl = QLabel(
+                f"{d.device_id}  •  {d.interface}  •  {d.partition_scheme}  •  {mounts}"
+            )
+            info_lbl.setObjectName("MutedText")
+            info_lbl.setWordWrap(True)
+            cv.addWidget(info_lbl)
+
+            btn_row = QHBoxLayout()
+            scan_btn = QPushButton("🔍 Scan for Lost Data")
+            scan_btn.setObjectName("PrimaryBtn")
+            scan_btn.clicked.connect(lambda _c, i=idx: self._scan_disk_card(i))
+            img_btn = QPushButton("💾 Image")
+            img_btn.clicked.connect(lambda _c, i=idx: (self.drives_table.selectRow(i), self._create_disk_image()))
+            btn_row.addWidget(scan_btn, 1)
+            btn_row.addWidget(img_btn)
+            cv.addLayout(btn_row)
+
+            self.dash_drives_layout.addWidget(card, idx // 2, idx % 2)
+
+    def _scan_disk_card(self, idx: int) -> None:
+        if 0 <= idx < len(self.disks):
+            self.drives_table.selectRow(idx)
+        self._set_bucket_filter("all")
+        self._navigate_to("deep_scan")
+        self._start_scan(ScanMode.UNIFIED)
+
+    def _start_recycle_bin_scan(self) -> None:
+        self._set_bucket_filter("recycle_bin")
+        self._navigate_to("deep_scan")
+        self._start_scan(ScanMode.UNIFIED)
 
     def _on_dash_disk_combo(self, idx: int) -> None:
         if 0 <= idx < len(self.disks):
@@ -1292,6 +1535,7 @@ class MainWindow(QMainWindow):
                 f"<b>Bus / Bridge Notes:</b> {d.usb_bridge_note or 'Direct connection / disk image.'}"
             )
             self._update_dest_safety_badge()
+            self._rebuild_dashboard_drive_cards()
             self.statusBar().showMessage(
                 f"Selected: {d.model} ({format_bytes(d.size_bytes)}) — STRICT READ-ONLY"
             )
@@ -1406,19 +1650,23 @@ class MainWindow(QMainWindow):
         return self.default_block_size
 
     def _set_busy(self, busy: bool) -> None:
-        for btn in (
-            self.quick_scan_btn,
-            self.lost_part_btn,
-            self.deep_scan_btn,
-            self.full_disk_btn,
-            self.trim_btn,
-            self.recover_sel_btn,
-            self.recover_all_btn,
-            self.open_img_btn,
-            self.create_img_btn,
-            self.refresh_btn,
+        for btn_attr in (
+            "unified_scan_btn",
+            "quick_scan_btn",
+            "lost_part_btn",
+            "deep_scan_btn",
+            "full_disk_btn",
+            "trim_btn",
+            "recover_sel_btn",
+            "recover_all_btn",
+            "sticky_recover_btn",
+            "open_img_btn",
+            "create_img_btn",
+            "refresh_btn",
         ):
-            btn.setEnabled(not busy)
+            btn = getattr(self, btn_attr, None)
+            if btn is not None:
+                btn.setEnabled(not busy)
         self.pause_scan_btn.setEnabled(busy and self.scan_worker is not None)
         self.pause_scan_btn.setText("⏸ Pause")
         self.cancel_scan_btn.setEnabled(busy)
@@ -1433,6 +1681,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No Drive Selected", "Select an SSD/HDD or open a disk image first.")
             return
         label = {
+            ScanMode.UNIFIED: "Unified Auto Scan (Quick Metadata + Lost Partitions + $Recycle.Bin + Deep RAW Carving)",
             ScanMode.QUICK: "Quick Scan (Partition Table & Active/Deleted FS)",
             ScanMode.LOST_PARTITION: "Lost Partition Scan (Deleted NTFS/FAT32/exFAT + Orphaned $MFT)",
             ScanMode.DEEP: "Deep Scan (Partition Recovery + $I30 + RAW Carving)",
@@ -1442,6 +1691,8 @@ class MainWindow(QMainWindow):
             return
 
         self.checked_file_ids.clear()
+        self.checked_file_sizes.clear()
+        self._last_live_file_count = -1
         self.progress_bar.setValue(0)
         self._set_busy(True)
 
@@ -1455,10 +1706,25 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self.pause_scan_btn.setEnabled(True)
+        self.scan_worker.session_ready.connect(self._on_session_ready)
         self.scan_worker.progress.connect(self._on_scan_progress)
         self.scan_worker.finished_ok.connect(self._on_scan_finished)
         self.scan_worker.failed.connect(self._on_scan_failed)
         self.scan_worker.start()
+        self.live_refresh_timer.start(1800)
+
+    def _on_session_ready(self, session_id: int) -> None:
+        self.current_session_id = session_id
+
+    def _on_live_scan_tick(self) -> None:
+        if self.current_session_id is None or not (self.scan_worker and self.scan_worker.isRunning()):
+            return
+        prog = self.last_scan_progress
+        cur_cnt = prog.found_files if prog else 0
+        if cur_cnt != getattr(self, "_last_live_file_count", -1):
+            self._last_live_file_count = cur_cnt
+            self._refresh_counts_and_trees(self.current_session_id)
+            self._reload_files_table()
 
     def _toggle_pause_scan(self) -> None:
         if not self.scan_worker or not self.scan_worker.isRunning():
@@ -1471,6 +1737,7 @@ class MainWindow(QMainWindow):
             self.pause_scan_btn.setText("▶ Resume")
 
     def _cancel_active_task(self) -> None:
+        self.live_refresh_timer.stop()
         if self.scan_worker and self.scan_worker.isRunning():
             self.scan_worker.cancel()
             self.scan_meta_lbl.setText("Stopping scan & saving checkpoint...")
@@ -1511,6 +1778,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_scan_finished(self, session_id: int) -> None:
+        self.live_refresh_timer.stop()
         self._set_busy(False)
         self.current_session_id = session_id
         self._load_session_results(session_id)
@@ -1536,11 +1804,47 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, f"Scan {summary.scan_status}", msg)
 
     def _on_scan_failed(self, err: str) -> None:
+        self.live_refresh_timer.stop()
         self._set_busy(False)
         self.scan_meta_lbl.setText(f"Scan failed: {err}")
         QMessageBox.critical(self, "Scan Error", err)
 
     # ── Results Population & Multi-Page Sync ───────────────────────────
+
+    def _refresh_counts_and_trees(self, session_id: int) -> None:
+        hide_os = self.hide_os_chk.isChecked()
+        counts = self.db.get_category_counts(session_id, hide_os_files=hide_os)
+        img_cnt = counts.get(FileCategory.IMAGES.value, 0) + counts.get("Photos", 0)
+        other_cnt = counts.get(FileCategory.OTHER.value, 0) + counts.get("Other", 0)
+
+        for k, btn in self.filter_buttons.items():
+            if k == "All":
+                btn.setText(f"📁 All Files ({counts.get('All', 0):,})")
+            elif k == FileCategory.IMAGES.value:
+                btn.setText(f"• {k} ({img_cnt:,})")
+            elif k == FileCategory.OTHER.value:
+                btn.setText(f"• {k} ({other_cnt:,})")
+            else:
+                btn.setText(f"• {k} ({counts.get(k, 0):,})")
+
+        if hasattr(self, "bucket_buttons"):
+            b_counts = self.db.get_bucket_counts(session_id, hide_os_files=hide_os)
+            bucket_labels = {
+                "all": f"📁 All Found Files ({b_counts['all']:,})",
+                "deleted": f"🗑️ Deleted Files ({b_counts['deleted']:,})",
+                "recycle_bin": f"♻️ Recycle Bin ($I/$R) ({b_counts['recycle_bin']:,})",
+                "lost_partition": f"🔎 Lost Partitions ({b_counts['lost_partition']:,})",
+                "raw_carved": f"🧬 RAW Carved Files ({b_counts['raw_carved']:,})",
+                "existing": f"📄 Existing Files ({b_counts['existing']:,})",
+            }
+            for bk, bbtn in self.bucket_buttons.items():
+                if bk in bucket_labels:
+                    bbtn.setText(bucket_labels[bk])
+
+        parts = self.db.get_lost_partitions(session_id)
+        self.current_partitions = parts
+        self._populate_partition_tables(parts)
+        self._populate_folder_tree(session_id)
 
     def _load_session_results(self, session_id: int) -> None:
         summary = self.db.get_session_summary(session_id)
@@ -1551,27 +1855,7 @@ class MainWindow(QMainWindow):
             self.kpi_labels["zeroed"].setText(f"{summary.zeroed_ratio * 100:.1f}%")
             self.kpi_labels["bad"].setText(str(summary.bad_sectors_count))
 
-        hide_os = self.hide_os_chk.isChecked()
-        counts = self.db.get_category_counts(session_id, hide_os_files=hide_os)
-        # Support both Images and legacy Photos count seamlessly
-        img_cnt = counts.get(FileCategory.IMAGES.value, 0) + counts.get("Photos", 0)
-        other_cnt = counts.get(FileCategory.OTHER.value, 0) + counts.get("Other", 0)
-
-        for k, btn in self.filter_buttons.items():
-            if k == "All":
-                c = counts.get("All", 0)
-                btn.setText(f"📁 All Files ({c:,})")
-            elif k == FileCategory.IMAGES.value:
-                btn.setText(f"• {k} ({img_cnt:,})")
-            elif k == FileCategory.OTHER.value:
-                btn.setText(f"• {k} ({other_cnt:,})")
-            else:
-                btn.setText(f"• {k} ({counts.get(k, 0):,})")
-
-        parts = self.db.get_lost_partitions(session_id)
-        self.current_partitions = parts
-        self._populate_partition_tables(parts)
-        self._populate_folder_tree(session_id)
+        self._refresh_counts_and_trees(session_id)
         self._populate_file_types_tree(session_id)
         self._refresh_file_paths_table()
         self._sync_recovery_selectors()
@@ -1742,6 +2026,33 @@ class MainWindow(QMainWindow):
         self.current_extension = None
         self._reload_files_table()
 
+    def _set_bucket_filter(self, bucket: str) -> None:
+        self.current_bucket_filter = bucket
+        if hasattr(self, "bucket_buttons") and bucket in self.bucket_buttons:
+            self.bucket_buttons[bucket].setChecked(True)
+        if hasattr(self, "pill_buttons") and bucket in self.pill_buttons:
+            self.pill_buttons[bucket].setChecked(True)
+        self._reload_files_table()
+
+    def _on_size_filter_changed(self, idx: int) -> None:
+        self.current_size_filter = {0: "all", 1: "lt_1mb", 2: "1mb_10mb", 3: "gt_10mb"}.get(idx, "all")
+        self._reload_files_table()
+
+    def _on_date_filter_changed(self, idx: int) -> None:
+        self.current_date_filter = {0: "all", 1: "today", 2: "7d", 3: "30d"}.get(idx, "all")
+        self._reload_files_table()
+
+    def _set_view_mode(self, mode: str) -> None:
+        self.view_mode = "grid" if mode == "grid" else "list"
+        if hasattr(self, "list_view_btn"):
+            self.list_view_btn.setChecked(self.view_mode == "list")
+        if hasattr(self, "grid_view_btn"):
+            self.grid_view_btn.setChecked(self.view_mode == "grid")
+        if hasattr(self, "results_stack"):
+            self.results_stack.setCurrentIndex(1 if self.view_mode == "grid" else 0)
+        if self.view_mode == "grid" and self.current_files:
+            self._populate_thumb_grid(self.current_files)
+
     def _on_folder_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         self.current_folder_filter = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
         self._reload_files_table()
@@ -1781,6 +2092,9 @@ class MainWindow(QMainWindow):
             hide_os_files=self.hide_os_chk.isChecked(),
             hide_duplicates=self.hide_dups_chk.isChecked(),
             partition_offset=self.current_partition_filter,
+            bucket_filter=self.current_bucket_filter,
+            size_filter=self.current_size_filter,
+            date_filter=self.current_date_filter,
             order_by=order,
             limit=PAGE_SIZE,
         )
@@ -1792,7 +2106,7 @@ class MainWindow(QMainWindow):
             chk = QTableWidgetItem()
             chk.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
             chk.setCheckState(Qt.CheckState.Checked if f.id in self.checked_file_ids else Qt.CheckState.Unchecked)
-            chk.setData(Qt.ItemDataRole.UserRole, f.id)
+            chk.setData(Qt.ItemDataRole.UserRole, (f.id, f.size_bytes))
             self.files_table.setItem(row, 0, chk)
 
             self.files_table.setItem(row, 1, QTableWidgetItem(f.name))
@@ -1811,24 +2125,131 @@ class MainWindow(QMainWindow):
             self.files_table.setItem(row, 7, QTableWidgetItem(f.modified_time or "Unknown"))
         self.files_table.blockSignals(False)
 
+        if self.view_mode == "grid":
+            self._populate_thumb_grid(files)
+
+        self._update_sticky_bar()
+
+    def _make_badge_icon(self, ext: str, category: str) -> QIcon:
+        pix = QPixmap(112, 92)
+        pix.fill(QColor("#161b22" if self.current_theme == "dark" else "#eef2f7"))
+        p = QPainter(pix)
+        color_map = {
+            FileCategory.IMAGES.value: "#1f6feb",
+            FileCategory.VIDEOS.value: "#a371f7",
+            FileCategory.DOCUMENTS.value: "#238636",
+            FileCategory.AUDIO.value: "#d29922",
+            FileCategory.ARCHIVES.value: "#db6d28",
+            FileCategory.EMAILS.value: "#388bfd",
+            FileCategory.DATABASES.value: "#2ea043",
+            FileCategory.EXECUTABLES.value: "#f85149",
+        }
+        bg = QColor(color_map.get(category, "#6e7681"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bg)
+        p.drawRoundedRect(26, 16, 60, 44, 8, 8)
+        p.setPen(QColor("#ffffff"))
+        p.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        lbl = (ext or category[:4]).upper()[:5]
+        p.drawText(26, 16, 60, 44, Qt.AlignmentFlag.AlignCenter, lbl)
+        p.setPen(QColor("#8b949e"))
+        p.setFont(QFont("Segoe UI", 8))
+        p.drawText(4, 66, 104, 22, Qt.AlignmentFlag.AlignCenter, category)
+        p.end()
+        return QIcon(pix)
+
+    def _populate_thumb_grid(self, files: List[RecoverableFile]) -> None:
+        if not hasattr(self, "thumb_grid"):
+            return
+        if self.thumb_worker and self.thumb_worker.isRunning():
+            self.thumb_worker.cancel()
+        self.thumb_item_by_id: Dict[int, QListWidgetItem] = {}
+        self.thumb_grid.blockSignals(True)
+        self.thumb_grid.clear()
+        for f in files[:240]:
+            short_name = f.name if len(f.name) <= 14 else f.name[:11] + "..."
+            item = QListWidgetItem(
+                self._make_badge_icon(f.extension, f.category),
+                f"{short_name}\n{format_bytes(f.size_bytes)} · {f.probability}%",
+            )
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if f.id in self.checked_file_ids else Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, (f.id, f.size_bytes))
+            item.setSizeHint(QSize(142, 134))
+            self.thumb_grid.addItem(item)
+            if f.id is not None:
+                self.thumb_item_by_id[int(f.id)] = item
+        self.thumb_grid.blockSignals(False)
+
+        if self.selected_disk and files:
+            self.thumb_worker = ThumbBatchWorker(self.selected_disk, files, self)
+            self.thumb_worker.thumb_ready.connect(self._on_thumb_loaded)
+            self.thumb_worker.start()
+
+    def _on_thumb_loaded(self, file_id: int, png_bytes: bytes) -> None:
+        item = getattr(self, "thumb_item_by_id", {}).get(file_id)
+        if item is None:
+            return
+        pix = QPixmap()
+        if pix.loadFromData(png_bytes):
+            item.setIcon(QIcon(pix))
+
+    def _on_thumb_item_changed(self, item: QListWidgetItem) -> None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+        fid, fsize = int(data[0]), int(data[1])
+        if item.checkState() == Qt.CheckState.Checked:
+            self.checked_file_ids.add(fid)
+            self.checked_file_sizes[fid] = fsize
+        else:
+            self.checked_file_ids.discard(fid)
+            self.checked_file_sizes.pop(fid, None)
+        self._update_sticky_bar()
+
+    def _on_thumb_item_selected(self) -> None:
+        items = self.thumb_grid.selectedItems()
+        if not items or not self.selected_disk:
+            return
+        data = items[0].data(Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+        fid = int(data[0])
+        rec = next((f for f in self.current_files if f.id == fid), None)
+        if rec is not None:
+            self._preview_record(rec)
+
+    def _update_sticky_bar(self) -> None:
+        cnt = len(self.checked_file_ids)
+        tot_sz = sum(self.checked_file_sizes.values())
         self.table_info_lbl.setText(
-            f"Showing {len(files):,} file(s) (view cap {PAGE_SIZE:,}; Recovery Center exports full match) | "
-            f"Checked: {len(self.checked_file_ids):,}"
+            f"Showing {len(self.current_files):,} file(s) (view cap {PAGE_SIZE:,}; Recovery Center exports full match) | "
+            f"Checked: {cnt:,} ({format_bytes(tot_sz)})"
         )
+        if hasattr(self, "sticky_sel_lbl"):
+            self.sticky_sel_lbl.setText(f"Selected: <b>{cnt:,} file(s)</b> ({format_bytes(tot_sz)})")
+        if hasattr(self, "sticky_recover_btn"):
+            self.sticky_recover_btn.setText(
+                f"⬇ Recover ({cnt:,} files)" if cnt > 0 else "⬇ Recover / Options..."
+            )
 
     def _on_file_check_changed(self, item: QTableWidgetItem) -> None:
         if item.column() != 0:
             return
-        fid = item.data(Qt.ItemDataRole.UserRole)
-        if fid is None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data is None:
             return
-        if item.checkState() == Qt.CheckState.Checked:
-            self.checked_file_ids.add(int(fid))
+        if isinstance(data, tuple):
+            fid, fsize = int(data[0]), int(data[1])
         else:
-            self.checked_file_ids.discard(int(fid))
-        self.table_info_lbl.setText(
-            f"Showing {len(self.current_files):,} file(s) | Checked: {len(self.checked_file_ids):,}"
-        )
+            fid, fsize = int(data), 0
+        if item.checkState() == Qt.CheckState.Checked:
+            self.checked_file_ids.add(fid)
+            self.checked_file_sizes[fid] = fsize
+        else:
+            self.checked_file_ids.discard(fid)
+            self.checked_file_sizes.pop(fid, None)
+        self._update_sticky_bar()
 
     def _bulk_check_visible(self, checked: bool) -> None:
         self.files_table.blockSignals(True)
@@ -1836,19 +2257,26 @@ class MainWindow(QMainWindow):
             it = self.files_table.item(row, 0)
             if not it:
                 continue
-            fid = int(it.data(Qt.ItemDataRole.UserRole))
+            data = it.data(Qt.ItemDataRole.UserRole)
+            fid, fsize = (int(data[0]), int(data[1])) if isinstance(data, tuple) else (int(data), 0)
             if checked:
                 it.setCheckState(Qt.CheckState.Checked)
                 self.checked_file_ids.add(fid)
+                self.checked_file_sizes[fid] = fsize
             else:
                 it.setCheckState(Qt.CheckState.Unchecked)
                 self.checked_file_ids.discard(fid)
+                self.checked_file_sizes.pop(fid, None)
         self.files_table.blockSignals(False)
-        self.table_info_lbl.setText(
-            f"Showing {len(self.current_files):,} file(s) | Checked: {len(self.checked_file_ids):,}"
-        )
+        if self.view_mode == "grid" and hasattr(self, "thumb_grid"):
+            self.thumb_grid.blockSignals(True)
+            for i in range(self.thumb_grid.count()):
+                it = self.thumb_grid.item(i)
+                it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            self.thumb_grid.blockSignals(False)
+        self._update_sticky_bar()
 
-    # ── Live Preview ───────────────────────────────────────────────────
+    # ── Live Preview & Safe Header Repair ──────────────────────────────
 
     def _on_file_selected(self) -> None:
         rows = self.files_table.selectionModel().selectedRows()
@@ -1857,7 +2285,11 @@ class MainWindow(QMainWindow):
         idx = rows[0].row()
         if not (0 <= idx < len(self.current_files)):
             return
-        rec = self.current_files[idx]
+        self._preview_record(self.current_files[idx])
+
+    def _preview_record(self, rec: RecoverableFile) -> None:
+        if not self.selected_disk:
+            return
         self._last_preview_rec = rec
         self.preview_meta.setText(
             f"<b>File Name:</b> {rec.name}<br>"
@@ -1908,6 +2340,42 @@ class MainWindow(QMainWindow):
             self.doc_preview_edit.setPlainText(data.summary)
             self.hex_edit.setPlainText(data.hex_dump or data.summary)
             self.preview_tabs.setCurrentIndex(0)
+
+    def _check_or_repair_previewed_file(self) -> None:
+        rec = getattr(self, "_last_preview_rec", None)
+        if rec is None or self.selected_disk is None:
+            QMessageBox.information(self, "No File Selected", "Select a file from the results first.")
+            return
+        if rec.size_bytes > 64 * 1024 * 1024:
+            QMessageBox.information(self, "Large File", "Use 'Repair damaged headers' in Recovery Center for files larger than 64 MB.")
+            return
+        with open_disk_readonly(self.selected_disk) as reader:
+            raw = read_file_sample(reader, rec, max_bytes=64 * 1024 * 1024)
+        rep = attempt_file_repair(raw, rec.extension)
+        if rep.repaired:
+            ans = QMessageBox.question(
+                self,
+                f"Header Repair Available — {rep.status}",
+                f"File: {rec.name}\nDiagnosis: {rep.summary}\n{rep.details}\n\n"
+                "Source SSD stays strictly untouched (READ-ONLY). Save repaired copy to a safe different drive now?",
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                folder = QFileDialog.getExistingDirectory(self, "Select Destination Folder (DIFFERENT physical drive)")
+                if folder:
+                    safe, msg = verify_safe_destination(self.selected_disk, folder)
+                    if not safe:
+                        QMessageBox.critical(self, "SAFETY BLOCK", msg)
+                        return
+                    from ..safety import get_unique_destination_path, sanitize_filename
+                    out = get_unique_destination_path(Path(folder) / sanitize_filename(f"repaired_{rec.name}"))
+                    out.write_bytes(rep.data)
+                    QMessageBox.information(self, "Saved Repaired Copy ✓", f"Repaired file saved cleanly to:\n{out}")
+        else:
+            QMessageBox.information(
+                self,
+                f"Header Diagnostics — {rep.status}",
+                f"File: {rec.name}\nStatus: {rep.status}\n{rep.summary}\n\n{rep.details}",
+            )
 
     # ── Scan History Page ──────────────────────────────────────────────
 
@@ -1979,7 +2447,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Disk Unavailable", f"Connect disk '{summary.device_id}' first to resume.")
             return
         mode = ScanMode(summary.scan_mode)
-        self._navigate_to("deep_scan" if mode in (ScanMode.DEEP, ScanMode.FULL_DISK) else "quick_scan")
+        self._navigate_to("deep_scan" if mode in (ScanMode.UNIFIED, ScanMode.DEEP, ScanMode.FULL_DISK) else "quick_scan")
         self._start_scan(mode, resume_session_id=sid)
 
     def _delete_selected_session(self) -> None:
@@ -2020,10 +2488,36 @@ class MainWindow(QMainWindow):
         if not dest or not self.selected_disk:
             self.dest_safety_lbl.setText("Safety check: select a source disk and destination folder.")
             self.dest_safety_lbl.setStyleSheet("")
+            if hasattr(self, "ws_dest_lbl"):
+                self.ws_dest_lbl.setText("Destination: Not set (Another physical drive required)")
             return
         safe, msg = verify_safe_destination(self.selected_disk, dest)
         self.dest_safety_lbl.setText(msg)
         self.dest_safety_lbl.setStyleSheet("color:#3fb950; font-weight:600;" if safe else "color:#f85149; font-weight:700;")
+        if hasattr(self, "ws_dest_lbl"):
+            flag = "SAFE ✓" if safe else "BLOCKED !"
+            self.ws_dest_lbl.setText(f"Save To ({flag}): {dest}")
+
+    def _quick_recover_from_workspace(self) -> None:
+        """EaseUS-style sticky 'Recover' button inside the 3-pane scan workspace."""
+        if self.current_session_id is None or self.selected_disk is None:
+            QMessageBox.information(self, "No Results", "Run a scan or open a saved session first.")
+            return
+        if not self.checked_file_ids:
+            self._navigate_to("recovery_center")
+            return
+        dest = self.dest_edit.text().strip()
+        if not dest:
+            folder = QFileDialog.getExistingDirectory(
+                self, "Select Recovery Destination (MUST be a DIFFERENT physical drive)"
+            )
+            if not folder:
+                return
+            self.dest_edit.setText(folder)
+        use_repair = self.ws_repair_chk.isChecked() if hasattr(self, "ws_repair_chk") else False
+        if hasattr(self, "attempt_repair_chk"):
+            self.attempt_repair_chk.setChecked(use_repair)
+        self._start_recovery_mode("selected")
 
     def _recover_from_file_paths_page(self) -> None:
         self._navigate_to("recovery_center")
@@ -2064,6 +2558,9 @@ class MainWindow(QMainWindow):
                 hide_os_files=hide_os,
                 hide_duplicates=hide_dups,
                 partition_offset=self.current_partition_filter,
+                bucket_filter=self.current_bucket_filter,
+                size_filter=self.current_size_filter,
+                date_filter=self.current_date_filter,
             )
         elif mode == "by_type":
             cat = self.rc_type_combo.currentText()
@@ -2091,11 +2588,14 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Nothing to Recover", "No matching files found for recovery.")
             return
 
+        repair_on = self.attempt_repair_chk.isChecked() if hasattr(self, "attempt_repair_chk") else False
         confirm = QMessageBox.question(
             self,
             "Confirm Safe Recovery",
             f"Recover {len(files):,} file(s) to:\n{dest}\n\n"
-            f"Safety check: {reason}\nExisting files will NOT be overwritten. Continue?",
+            f"Safety check: {reason}\n"
+            f"Header Repair on destination copies: {'ENABLED' if repair_on else 'Disabled'}\n"
+            "Existing files will NOT be overwritten. Continue?",
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return
@@ -2109,6 +2609,7 @@ class MainWindow(QMainWindow):
             files=files,
             destination=dest,
             preserve_folders=self.preserve_folders_chk.isChecked(),
+            attempt_repair=repair_on,
             parent=self,
         )
         self.recovery_worker.progress.connect(self._on_recovery_progress)
@@ -2215,5 +2716,14 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._cancel_active_task()
+        if self.thumb_worker and self.thumb_worker.isRunning():
+            self.thumb_worker.cancel()
+            self.thumb_worker.wait(800)
+        if self.preview_worker and self.preview_worker.isRunning():
+            self.preview_worker.wait(500)
+        if self.scan_worker and self.scan_worker.isRunning():
+            self.scan_worker.wait(1000)
+        if self.recovery_worker and self.recovery_worker.isRunning():
+            self.recovery_worker.wait(1000)
         self.db.close()
         super().closeEvent(event)

@@ -116,7 +116,7 @@ def main() -> int:
     parser.add_argument("--check-env", action="store_true", help="Check Python, GUI, C++ scanner, Admin status, and disks")
     parser.add_argument("--list-disks", action="store_true", help="List detected physical disks and exit")
     parser.add_argument("--scan-image", type=str, help="Headless read-only scan of a raw disk image (.img/.dd)")
-    parser.add_argument("--mode", choices=["quick", "lost_partition", "deep", "full_disk"], default="deep")
+    parser.add_argument("--mode", choices=["unified", "quick", "lost_partition", "deep", "full_disk"], default="deep")
     parser.add_argument("--hide-os", action="store_true", help="Exclude Windows OS/system files during CLI recovery")
     parser.add_argument("--db", type=str, default=None, help="Custom SQLite database path")
     parser.add_argument("--report", type=str, default=None, help="Export scan report (.html or .json)")

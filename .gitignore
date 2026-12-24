@@ -1,0 +1,32 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build & packaging outputs
+build/
+dist/
+*.egg-info/
+*.zip
+
+# Compiled native shared libs (rebuilt per OS)
+native/*.so
+native/*.dll
+native/*.dylib
+
+# Test artifacts & local scan databases / logs
+test_artifacts/
+*.db
+*.db-wal
+*.db-shm
+*.img
+*.dd
+*.log
+.ssd_master_recovery/
+
+# Virtual environments & IDE
+.venv/
+venv/
+.vscode/
+.idea/

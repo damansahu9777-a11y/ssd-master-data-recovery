@@ -1,0 +1,132 @@
+"""Background QThread workers for non-blocking disk scanning, imaging, recovery, and previews."""
+
+from __future__ import annotations
+
+import threading
+from typing import List
+
+from PySide6.QtCore import QThread, Signal
+
+from ..database import RecoveryDatabase
+from ..disk_io import open_disk_readonly
+from ..engine import PreviewData, RecoveryScanner, RecoveryWriter, build_preview
+from ..imaging import DiskImager, ImageResult
+from ..models import DiskInfo, RecoverableFile, RecoveryResult, ScanMode, ScanProgress
+
+
+class ScanWorker(QThread):
+    progress = Signal(object)   # ScanProgress
+    finished_ok = Signal(int)   # session_id
+    failed = Signal(str)
+
+    def __init__(self, db: RecoveryDatabase, disk: DiskInfo, mode: ScanMode, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.disk = disk
+        self.mode = mode
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        try:
+            scanner = RecoveryScanner(self.db)
+            sid = scanner.scan(
+                disk=self.disk,
+                mode=self.mode,
+                progress_cb=lambda p: self.progress.emit(p),
+                cancel_event=self.cancel_event,
+            )
+            self.finished_ok.emit(sid)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class RecoveryWorker(QThread):
+    progress = Signal(int, int, str, int)  # done, total, current_name, bytes_written
+    finished_ok = Signal(object)           # RecoveryResult
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        db: RecoveryDatabase,
+        session_id: int,
+        disk: DiskInfo,
+        files: List[RecoverableFile],
+        destination: str,
+        preserve_folders: bool = True,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.session_id = session_id
+        self.disk = disk
+        self.files = files
+        self.destination = destination
+        self.preserve_folders = preserve_folders
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        try:
+            writer = RecoveryWriter(self.db)
+            res = writer.recover_files(
+                session_id=self.session_id,
+                source_disk=self.disk,
+                files=self.files,
+                destination_root=self.destination,
+                preserve_folders=self.preserve_folders,
+                progress_cb=lambda d, t, n, b: self.progress.emit(d, t, n, b),
+                cancel_event=self.cancel_event,
+            )
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ImagingWorker(QThread):
+    progress = Signal(int, int, float, int, str)  # copied, total, speed_mb_s, bad_cnt, msg
+    finished_ok = Signal(object)                  # ImageResult
+    failed = Signal(str)
+
+    def __init__(self, source_disk: DiskInfo, output_path: str, parent=None):
+        super().__init__(parent)
+        self.source_disk = source_disk
+        self.output_path = output_path
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        try:
+            imager = DiskImager()
+            res = imager.create_image(
+                source_disk=self.source_disk,
+                output_path=self.output_path,
+                progress_cb=lambda c, t, s, b, m: self.progress.emit(c, t, s, b, m),
+                cancel_event=self.cancel_event,
+            )
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class PreviewWorker(QThread):
+    ready = Signal(object)  # PreviewData
+
+    def __init__(self, disk: DiskInfo, rec: RecoverableFile, parent=None):
+        super().__init__(parent)
+        self.disk = disk
+        self.rec = rec
+
+    def run(self) -> None:
+        try:
+            with open_disk_readonly(self.disk) as reader:
+                preview = build_preview(reader, self.rec)
+            self.ready.emit(preview)
+        except Exception as exc:
+            self.ready.emit(PreviewData(kind="error", summary=f"Preview failed: {exc}"))

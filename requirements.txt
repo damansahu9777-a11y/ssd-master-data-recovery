@@ -1,0 +1,15 @@
+# SSD MASTER DATA RECOVERY - Python Dependencies
+# Core GUI
+PySide6>=6.6.0
+
+# Image preview & verification
+Pillow>=10.0.0
+
+# Testing
+pytest>=8.0.0
+
+# Windows packaging (build on Windows 10/11)
+# pyinstaller>=6.0.0
+
+# Optional Windows enhancements (already included via ctypes/Win32 in stdlib):
+# pywin32>=306; sys_platform == "win32"

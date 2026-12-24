@@ -22,6 +22,8 @@ ATTR_STANDARD_INFO = 0x10
 ATTR_FILE_NAME = 0x30
 ATTR_VOLUME_NAME = 0x60
 ATTR_DATA = 0x80
+ATTR_INDEX_ROOT = 0x90
+ATTR_INDEX_ALLOCATION = 0xA0
 ATTR_END = 0xFFFFFFFF
 
 SYSTEM_META_NAMES = {
@@ -112,6 +114,60 @@ def decode_data_runs(
 
 
 @dataclass
+class _I30Entry:
+    mft_ref: int
+    parent_ref: int
+    name: str
+    real_size: int
+    modified_time: str
+    created_time: str
+    is_dir: bool
+
+
+def _parse_index_entries_blob(blob: bytes, start_off: int, end_off: int) -> List[_I30Entry]:
+    """Parse NTFS INDEX_ENTRY list (from $I30 INDEX_ROOT or INDX block)."""
+    found: List[_I30Entry] = []
+    pos = start_off
+    limit = min(end_off, len(blob))
+    while pos + 16 <= limit:
+        mft_ref = struct.unpack_from("<Q", blob, pos)[0] & 0x0000FFFFFFFFFFFF
+        entry_len = struct.unpack_from("<H", blob, pos + 8)[0]
+        stream_len = struct.unpack_from("<H", blob, pos + 10)[0]
+        flags = struct.unpack_from("<I", blob, pos + 12)[0]
+        if entry_len < 16 or pos + entry_len > limit:
+            break
+        is_last = bool(flags & 0x02)
+        if not is_last and stream_len >= 66 and pos + 16 + stream_len <= limit:
+            fn = blob[pos + 16 : pos + 16 + stream_len]
+            parent_ref = struct.unpack_from("<Q", fn, 0)[0] & 0x0000FFFFFFFFFFFF
+            c_ft = _filetime_to_iso(struct.unpack_from("<Q", fn, 8)[0])
+            m_ft = _filetime_to_iso(struct.unpack_from("<Q", fn, 16)[0])
+            real_sz = struct.unpack_from("<Q", fn, 48)[0]
+            file_attrs = struct.unpack_from("<I", fn, 56)[0]
+            is_dir = bool(file_attrs & 0x10000000)
+            fn_len = fn[64]
+            fn_ns = fn[65]
+            if fn_ns != 2 and 66 + fn_len * 2 <= len(fn) and fn_len > 0:
+                name = fn[66 : 66 + fn_len * 2].decode("utf-16le", errors="ignore")
+                if name and name not in (".", "..") and not name.startswith("$"):
+                    found.append(
+                        _I30Entry(
+                            mft_ref=mft_ref,
+                            parent_ref=parent_ref,
+                            name=name,
+                            real_size=int(real_sz),
+                            modified_time=m_ft,
+                            created_time=c_ft,
+                            is_dir=is_dir,
+                        )
+                    )
+        if is_last:
+            break
+        pos += entry_len
+    return found
+
+
+@dataclass
 class _MftEntry:
     record_num: int
     is_in_use: bool
@@ -126,6 +182,8 @@ class _MftEntry:
     data_runs: List[DataRun] = None  # type: ignore[assignment]
     has_data: bool = False
     fixup_ok: bool = True
+    i30_entries: List[_I30Entry] = None  # type: ignore[assignment]
+    i30_runs: List[DataRun] = None  # type: ignore[assignment]
 
 
 def _parse_mft_record(
@@ -157,6 +215,8 @@ def _parse_mft_record(
     resident_data: Optional[bytes] = None
     data_runs: List[DataRun] = []
     has_data = False
+    i30_entries: List[_I30Entry] = []
+    i30_runs: List[DataRun] = []
 
     off = first_attr_off
     while off + 8 <= len(buf):
@@ -192,14 +252,13 @@ def _parse_mft_record(
                 fn_end = fn_start + fn_len * 2
                 if fn_end <= len(attr_bytes):
                     fn = attr_bytes[fn_start:fn_end].decode("utf-16le", errors="ignore")
-                    # Prefer Win32 (1), Win32+DOS (3), POSIX (0) over DOS-only (2)
                     ns_score = {1: 4, 3: 3, 0: 2, 2: 1}.get(fn_ns, 0)
                     if ns_score > best_ns and fn:
                         best_ns = ns_score
                         best_name = fn
                         parent_record = parent_ref
 
-        elif attr_type == ATTR_DATA and name_len == 0:  # Unnamed primary data stream only
+        elif attr_type == ATTR_DATA and name_len == 0:
             has_data = True
             if non_resident == 0:
                 val_len = struct.unpack_from("<I", attr_bytes, 16)[0]
@@ -215,6 +274,25 @@ def _parse_mft_record(
                         data_runs = decode_data_runs(
                             attr_bytes[runs_off:], cluster_size, partition_offset
                         )
+
+        elif attr_type == ATTR_INDEX_ROOT and non_resident == 0:
+            val_len = struct.unpack_from("<I", attr_bytes, 16)[0]
+            val_off = struct.unpack_from("<H", attr_bytes, 20)[0]
+            if val_off + 32 <= len(attr_bytes) and val_off + val_len <= len(attr_bytes):
+                # INDEX_ROOT header is 16 bytes, followed by INDEX_NODE_HEADER (16 bytes)
+                node_start = val_off + 16
+                entries_off = struct.unpack_from("<I", attr_bytes, node_start)[0]
+                entries_end = struct.unpack_from("<I", attr_bytes, node_start + 4)[0]
+                i30_entries.extend(
+                    _parse_index_entries_blob(
+                        attr_bytes, node_start + entries_off, min(val_off + val_len, node_start + entries_end)
+                    )
+                )
+
+        elif attr_type == ATTR_INDEX_ALLOCATION and non_resident == 1 and len(attr_bytes) >= 56:
+            runs_off = struct.unpack_from("<H", attr_bytes, 32)[0]
+            if 0 < runs_off < len(attr_bytes):
+                i30_runs = decode_data_runs(attr_bytes[runs_off:], cluster_size, partition_offset)
 
         off += attr_len
 
@@ -235,6 +313,8 @@ def _parse_mft_record(
         data_runs=data_runs,
         has_data=has_data,
         fixup_ok=fixup_ok,
+        i30_entries=i30_entries,
+        i30_runs=i30_runs,
     )
 
 
@@ -517,6 +597,56 @@ def parse_ntfs_volume(
         )
 
     logger.info("NTFS parse complete: %d recoverable files (%d deleted)", len(recovered), sum(1 for f in recovered if f.is_deleted))
+
+    # Also inspect $I30 directory indexes (INDEX_ROOT & INDX blocks) for any entries whose MFT records were lost
+    seen_mft_refs = set(entries.keys())
+    i30_added = 0
+    for dir_rec in list(entries.values()):
+        if not dir_rec.is_dir:
+            continue
+        idx_items: List[_I30Entry] = list(dir_rec.i30_entries or [])
+        if dir_rec.i30_runs:
+            for r in dir_rec.i30_runs:
+                if r.is_sparse or r.disk_offset < 0 or r.length_bytes > 2 * 1024 * 1024:
+                    continue
+                indx_raw = reader.read_at(r.disk_offset, r.length_bytes, allow_bad_sectors=True)
+                for boff in range(0, len(indx_raw) - 4095, 4096):
+                    blk = bytearray(indx_raw[boff : boff + 4096])
+                    if blk[0:4] == b"INDX":
+                        apply_usa_fixup(blk, sector_size=sector_size)
+                        ent_off = struct.unpack_from("<I", blk, 24)[0]
+                        ent_end = struct.unpack_from("<I", blk, 28)[0]
+                        idx_items.extend(_parse_index_entries_blob(bytes(blk), 24 + ent_off, min(4096, 24 + ent_end)))
+        for item in idx_items:
+            if item.is_dir or item.mft_ref in seen_mft_refs:
+                continue
+            seen_mft_refs.add(item.mft_ref)
+            folder = _build_folder_path(item.parent_ref if item.parent_ref in dir_map else dir_rec.record_num)
+            full_folder = f"{root_prefix}/{folder}" if folder else root_prefix
+            ext = Path(item.name).suffix.lower().lstrip(".")
+            recovered.append(
+                RecoverableFile(
+                    name=item.name,
+                    extension=ext,
+                    category=categorize_extension(ext).value,
+                    folder_path=full_folder,
+                    size_bytes=item.real_size,
+                    source=RecoverySource.NTFS_INDEX_I30.value,
+                    filesystem="NTFS",
+                    status="Metadata Only",
+                    probability=0,
+                    is_deleted=True,
+                    disk_offset=mft_offset + item.mft_ref * mft_record_size,
+                    partition_offset=part_start,
+                    mft_record=item.mft_ref,
+                    created_time=item.created_time,
+                    modified_time=item.modified_time,
+                    notes="Recovered filename/metadata from NTFS $I30 directory index; original $MFT record overwritten (check RAW carved files for payload).",
+                )
+            )
+            i30_added += 1
+    if i30_added:
+        logger.info("NTFS $I30 directory index recovered %d additional historical filename(s)", i30_added)
     return volume_label, recovered
 
 

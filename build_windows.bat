@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  SSD MASTER DATA RECOVERY - Windows 10/11 Build Script
+REM  Partition Data Recovery v3.0.0 - Windows 10/11 Build Script
 REM  Builds optional C++ fast_scanner.dll + standalone .exe
 REM ============================================================
 
@@ -30,7 +30,7 @@ if %ERRORLEVEL% EQU 0 (
     echo.
     echo ============================================================
     echo  SUCCESS! Executable ready at:
-    echo    dist\SSD_MASTER_DATA_RECOVERY.exe
+    echo    dist\Partition_Data_Recovery.exe
     echo  Right-click and choose "Run as Administrator".
     echo ============================================================
 ) else (

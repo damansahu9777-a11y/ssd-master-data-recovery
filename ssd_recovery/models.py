@@ -17,6 +17,7 @@ class ScanMode(str, Enum):
 class RecoverySource(str, Enum):
     NTFS_MFT = "NTFS MFT"
     NTFS_MFT_DELETED = "NTFS MFT (Deleted)"
+    NTFS_INDEX_I30 = "NTFS $I30 Index"
     FAT32_FS = "FAT32"
     FAT32_DELETED = "FAT32 (Deleted)"
     EXFAT_FS = "exFAT"
@@ -25,32 +26,36 @@ class RecoverySource(str, Enum):
 
 
 class FileCategory(str, Enum):
-    PHOTOS = "Photos"
+    IMAGES = "Images"
     VIDEOS = "Videos"
     DOCUMENTS = "Documents"
     AUDIO = "Audio"
     ARCHIVES = "Archives"
-    OTHER = "Other"
+    DATABASES = "Databases"
+    EXECUTABLES = "Executables"
+    OTHER = "Other Files"
 
 
 EXTENSION_CATEGORIES = {
-    # Photos
-    "jpg": FileCategory.PHOTOS,
-    "jpeg": FileCategory.PHOTOS,
-    "png": FileCategory.PHOTOS,
-    "gif": FileCategory.PHOTOS,
-    "bmp": FileCategory.PHOTOS,
-    "tif": FileCategory.PHOTOS,
-    "tiff": FileCategory.PHOTOS,
-    "webp": FileCategory.PHOTOS,
-    "raw": FileCategory.PHOTOS,
-    "dng": FileCategory.PHOTOS,
-    "cr2": FileCategory.PHOTOS,
-    "nef": FileCategory.PHOTOS,
-    "arw": FileCategory.PHOTOS,
-    "orf": FileCategory.PHOTOS,
-    "rw2": FileCategory.PHOTOS,
-    "heic": FileCategory.PHOTOS,
+    # Images
+    "jpg": FileCategory.IMAGES,
+    "jpeg": FileCategory.IMAGES,
+    "png": FileCategory.IMAGES,
+    "gif": FileCategory.IMAGES,
+    "bmp": FileCategory.IMAGES,
+    "tif": FileCategory.IMAGES,
+    "tiff": FileCategory.IMAGES,
+    "webp": FileCategory.IMAGES,
+    "raw": FileCategory.IMAGES,
+    "dng": FileCategory.IMAGES,
+    "cr2": FileCategory.IMAGES,
+    "nef": FileCategory.IMAGES,
+    "arw": FileCategory.IMAGES,
+    "orf": FileCategory.IMAGES,
+    "rw2": FileCategory.IMAGES,
+    "heic": FileCategory.IMAGES,
+    "ico": FileCategory.IMAGES,
+    "svg": FileCategory.IMAGES,
     # Videos
     "mp4": FileCategory.VIDEOS,
     "mov": FileCategory.VIDEOS,
@@ -61,6 +66,8 @@ EXTENSION_CATEGORIES = {
     "wmv": FileCategory.VIDEOS,
     "flv": FileCategory.VIDEOS,
     "webm": FileCategory.VIDEOS,
+    "mpeg": FileCategory.VIDEOS,
+    "mpg": FileCategory.VIDEOS,
     # Documents
     "pdf": FileCategory.DOCUMENTS,
     "doc": FileCategory.DOCUMENTS,
@@ -74,6 +81,8 @@ EXTENSION_CATEGORIES = {
     "csv": FileCategory.DOCUMENTS,
     "odt": FileCategory.DOCUMENTS,
     "ods": FileCategory.DOCUMENTS,
+    "odp": FileCategory.DOCUMENTS,
+    "md": FileCategory.DOCUMENTS,
     # Audio
     "mp3": FileCategory.AUDIO,
     "wav": FileCategory.AUDIO,
@@ -88,6 +97,25 @@ EXTENSION_CATEGORIES = {
     "7z": FileCategory.ARCHIVES,
     "tar": FileCategory.ARCHIVES,
     "gz": FileCategory.ARCHIVES,
+    "bz2": FileCategory.ARCHIVES,
+    "xz": FileCategory.ARCHIVES,
+    # Databases
+    "sqlite": FileCategory.DATABASES,
+    "sqlite3": FileCategory.DATABASES,
+    "db": FileCategory.DATABASES,
+    "mdb": FileCategory.DATABASES,
+    "accdb": FileCategory.DATABASES,
+    "dbf": FileCategory.DATABASES,
+    "sql": FileCategory.DATABASES,
+    # Executables
+    "exe": FileCategory.EXECUTABLES,
+    "dll": FileCategory.EXECUTABLES,
+    "sys": FileCategory.EXECUTABLES,
+    "msi": FileCategory.EXECUTABLES,
+    "bat": FileCategory.EXECUTABLES,
+    "cmd": FileCategory.EXECUTABLES,
+    "ps1": FileCategory.EXECUTABLES,
+    "com": FileCategory.EXECUTABLES,
 }
 
 
@@ -106,6 +134,13 @@ def format_bytes(num_bytes: int) -> str:
             return f"{value:.2f} {unit}" if unit != "B" else f"{int(value)} B"
         value /= 1024.0
     return f"{num_bytes} B"
+
+
+def format_duration(seconds: float) -> str:
+    sec = max(0, int(seconds))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
 
 
 @dataclass
@@ -142,10 +177,12 @@ class DiskInfo:
     media_type: str            # SSD, HDD, Disk Image, Unknown
     size_bytes: int
     sector_size: int = 512
+    physical_sector_size: int = 512
     is_removable: bool = False
     is_image: bool = False
     is_system: bool = False
     trim_supported: Optional[bool] = None
+    usb_bridge_note: str = ""
     partition_scheme: str = "Unknown"
     partitions: List[PartitionInfo] = field(default_factory=list)
     mount_points: List[str] = field(default_factory=list)
@@ -169,6 +206,11 @@ class LostPartition:
     cluster_size: int = 0
     mft_offset: Optional[int] = None
     already_in_table: bool = False
+    previous_drive_letter: str = "Unknown"
+    estimated_history: str = "Unknown"
+    detected_files_count: int = 0
+    recoverable_files_count: int = 0
+    partition_status: str = "Deleted / Lost"
     id: Optional[int] = None
 
     @property
@@ -178,6 +220,11 @@ class LostPartition:
     @property
     def end_offset(self) -> int:
         return self.start_offset + self.size_bytes
+
+    @property
+    def end_lba(self) -> int:
+        sec = max(1, self.sector_size)
+        return max(self.start_lba, (self.end_offset // sec) - 1)
 
 
 @dataclass
@@ -209,6 +256,9 @@ class RecoverableFile:
     resident_data: Optional[bytes] = None
     data_runs: List[DataRun] = field(default_factory=list)
     is_os_file: bool = False
+    is_duplicate: bool = False
+    duplicate_of: str = ""
+    content_hash: str = ""
     id: Optional[int] = None
 
     @property
@@ -217,6 +267,13 @@ class RecoverableFile:
         if not clean_dir:
             return self.name
         return f"{clean_dir}/{self.name}"
+
+    @property
+    def parent_folder(self) -> str:
+        clean = self.folder_path.strip("/\\")
+        if not clean:
+            return "/"
+        return clean.rsplit("/", 1)[-1]
 
     def to_runs_tuples(self) -> List[Tuple[int, int, int]]:
         return [(r.disk_offset, r.length_bytes, 1 if r.is_sparse else 0) for r in self.data_runs]
@@ -235,6 +292,14 @@ class ScanProgress:
     bad_sectors: int
     zeroed_mb: float = 0.0
     message: str = ""
+    scan_type: str = ""
+    selected_disk: str = ""
+    selected_partition: str = "Entire Disk"
+    found_folders: int = 0
+    recoverable_files: int = 0
+    scanned_sectors: int = 0
+    elapsed_seconds: float = 0.0
+    is_paused: bool = False
 
 
 @dataclass
@@ -255,6 +320,13 @@ class ScanSummary:
     bad_sectors_count: int
     zeroed_ratio: float
     os_files_count: int = 0
+    scan_status: str = "Completed"
+    progress_percent: float = 100.0
+    found_folders_count: int = 0
+    recoverable_files_count: int = 0
+    last_scanned_offset: int = 0
+    block_size: int = 4194304
+    target_partition_offset: Optional[int] = None
     notes: List[str] = field(default_factory=list)
 
 

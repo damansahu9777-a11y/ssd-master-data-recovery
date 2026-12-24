@@ -1,4 +1,4 @@
-"""SQLite persistence layer for scan sessions, partitions, recoverable files, and logs."""
+"""SQLite persistence layer for scan sessions, checkpoints, partitions, recoverable files, and logs."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ DEFAULT_DB_PATH = Path.home() / ".ssd_master_recovery" / "scan_results.db"
 
 
 class RecoveryDatabase:
-    """Thread-safe SQLite store for scan results, supporting large 256GB SSD scans."""
+    """Thread-safe SQLite store for scan sessions, checkpoints, and recovery history."""
 
     def __init__(self, db_path: str | Path | None = None):
         self.db_path = Path(db_path) if db_path else DEFAULT_DB_PATH
@@ -31,6 +31,11 @@ class RecoveryDatabase:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def _ensure_column(self, table: str, column: str, col_def: str) -> None:
+        cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in cols:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
 
     def _init_schema(self) -> None:
         with self._lock, self._conn:
@@ -48,7 +53,14 @@ class RecoveryDatabase:
                     total_bytes_scanned INTEGER DEFAULT 0,
                     bad_sectors_count INTEGER DEFAULT 0,
                     zeroed_ratio REAL DEFAULT 0.0,
-                    notes_json TEXT DEFAULT '[]'
+                    notes_json TEXT DEFAULT '[]',
+                    scan_status TEXT DEFAULT 'Running',
+                    progress_percent REAL DEFAULT 0.0,
+                    last_scanned_offset INTEGER DEFAULT 0,
+                    block_size INTEGER DEFAULT 4194304,
+                    target_partition_offset INTEGER,
+                    found_folders_count INTEGER DEFAULT 0,
+                    recoverable_files_count INTEGER DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS lost_partitions (
@@ -64,6 +76,11 @@ class RecoveryDatabase:
                     cluster_size INTEGER DEFAULT 0,
                     mft_offset INTEGER,
                     already_in_table INTEGER DEFAULT 0,
+                    previous_drive_letter TEXT DEFAULT 'Unknown',
+                    estimated_history TEXT DEFAULT 'Unknown',
+                    detected_files_count INTEGER DEFAULT 0,
+                    recoverable_files_count INTEGER DEFAULT 0,
+                    partition_status TEXT DEFAULT 'Deleted / Lost',
                     FOREIGN KEY (session_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
                 );
 
@@ -89,6 +106,9 @@ class RecoveryDatabase:
                     resident_data BLOB,
                     data_runs_json TEXT DEFAULT '[]',
                     is_os_file INTEGER DEFAULT 0,
+                    is_duplicate INTEGER DEFAULT 0,
+                    duplicate_of TEXT DEFAULT '',
+                    content_hash TEXT DEFAULT '',
                     FOREIGN KEY (session_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
                 );
 
@@ -132,12 +152,29 @@ class RecoveryDatabase:
                     ON lost_partitions(session_id);
                 """
             )
-            # Graceful migration for existing v1.0.0 SQLite databases
-            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(recoverable_files)").fetchall()}
-            if "is_os_file" not in cols:
-                self._conn.execute("ALTER TABLE recoverable_files ADD COLUMN is_os_file INTEGER DEFAULT 0")
+            # Safe schema migrations for earlier DB versions
+            self._ensure_column("recoverable_files", "is_os_file", "INTEGER DEFAULT 0")
+            self._ensure_column("recoverable_files", "is_duplicate", "INTEGER DEFAULT 0")
+            self._ensure_column("recoverable_files", "duplicate_of", "TEXT DEFAULT ''")
+            self._ensure_column("recoverable_files", "content_hash", "TEXT DEFAULT ''")
+            self._ensure_column("lost_partitions", "previous_drive_letter", "TEXT DEFAULT 'Unknown'")
+            self._ensure_column("lost_partitions", "estimated_history", "TEXT DEFAULT 'Unknown'")
+            self._ensure_column("lost_partitions", "detected_files_count", "INTEGER DEFAULT 0")
+            self._ensure_column("lost_partitions", "recoverable_files_count", "INTEGER DEFAULT 0")
+            self._ensure_column("lost_partitions", "partition_status", "TEXT DEFAULT 'Deleted / Lost'")
+            self._ensure_column("scan_sessions", "scan_status", "TEXT DEFAULT 'Completed'")
+            self._ensure_column("scan_sessions", "progress_percent", "REAL DEFAULT 100.0")
+            self._ensure_column("scan_sessions", "last_scanned_offset", "INTEGER DEFAULT 0")
+            self._ensure_column("scan_sessions", "block_size", "INTEGER DEFAULT 4194304")
+            self._ensure_column("scan_sessions", "target_partition_offset", "INTEGER")
+            self._ensure_column("scan_sessions", "found_folders_count", "INTEGER DEFAULT 0")
+            self._ensure_column("scan_sessions", "recoverable_files_count", "INTEGER DEFAULT 0")
+
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_files_session_os ON recoverable_files(session_id, is_os_file)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_files_session_part ON recoverable_files(session_id, partition_offset)"
             )
 
     def create_session(
@@ -147,18 +184,60 @@ class RecoveryDatabase:
         disk_size_bytes: int,
         sector_size: int,
         scan_mode: str,
+        block_size: int = 4 * 1024 * 1024,
+        target_partition_offset: Optional[int] = None,
     ) -> int:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._conn:
             cur = self._conn.execute(
                 """
                 INSERT INTO scan_sessions
-                (device_id, device_model, disk_size_bytes, sector_size, scan_mode, started_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (device_id, device_model, disk_size_bytes, sector_size, scan_mode, started_at,
+                 scan_status, progress_percent, last_scanned_offset, block_size, target_partition_offset)
+                VALUES (?, ?, ?, ?, ?, ?, 'Running', 0.0, 0, ?, ?)
                 """,
-                (device_id, device_model, disk_size_bytes, sector_size, scan_mode, now),
+                (
+                    device_id, device_model, disk_size_bytes, sector_size, scan_mode, now,
+                    block_size, target_partition_offset,
+                ),
             )
             return int(cur.lastrowid)
+
+    def save_scan_checkpoint(
+        self,
+        session_id: int,
+        scan_status: str,
+        last_scanned_offset: int,
+        total_bytes_scanned: int,
+        progress_percent: float,
+        bad_sectors_count: int = 0,
+        zeroed_ratio: float = 0.0,
+        found_folders_count: int = 0,
+        recoverable_files_count: int = 0,
+        notes: Optional[List[str]] = None,
+    ) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                UPDATE scan_sessions
+                SET scan_status = ?, last_scanned_offset = ?, total_bytes_scanned = ?,
+                    progress_percent = ?, bad_sectors_count = ?, zeroed_ratio = ?,
+                    found_folders_count = ?, recoverable_files_count = ?, notes_json = ?
+                WHERE id = ?
+                """,
+                (
+                    scan_status,
+                    last_scanned_offset,
+                    total_bytes_scanned,
+                    round(progress_percent, 2),
+                    bad_sectors_count,
+                    zeroed_ratio,
+                    found_folders_count,
+                    recoverable_files_count,
+                    json.dumps(notes or []),
+                    session_id,
+                ),
+            )
 
     def finalize_session(
         self,
@@ -167,14 +246,30 @@ class RecoveryDatabase:
         bad_sectors_count: int,
         zeroed_ratio: float,
         notes: Optional[List[str]] = None,
+        scan_status: str = "Completed",
+        progress_percent: float = 100.0,
+        last_scanned_offset: int = 0,
+        found_folders_count: Optional[int] = None,
+        recoverable_files_count: Optional[int] = None,
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._conn:
+            if found_folders_count is None:
+                found_folders_count = self._conn.execute(
+                    "SELECT COUNT(DISTINCT folder_path) FROM recoverable_files WHERE session_id = ? AND folder_path != ''",
+                    (session_id,),
+                ).fetchone()[0]
+            if recoverable_files_count is None:
+                recoverable_files_count = self._conn.execute(
+                    "SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND probability >= 35",
+                    (session_id,),
+                ).fetchone()[0]
             self._conn.execute(
                 """
                 UPDATE scan_sessions
                 SET finished_at = ?, total_bytes_scanned = ?, bad_sectors_count = ?,
-                    zeroed_ratio = ?, notes_json = ?
+                    zeroed_ratio = ?, notes_json = ?, scan_status = ?, progress_percent = ?,
+                    last_scanned_offset = ?, found_folders_count = ?, recoverable_files_count = ?
                 WHERE id = ?
                 """,
                 (
@@ -183,9 +278,18 @@ class RecoveryDatabase:
                     bad_sectors_count,
                     zeroed_ratio,
                     json.dumps(notes or []),
+                    scan_status,
+                    round(progress_percent, 2),
+                    last_scanned_offset,
+                    found_folders_count,
+                    recoverable_files_count,
                     session_id,
                 ),
             )
+
+    def delete_session(self, session_id: int) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM scan_sessions WHERE id = ?", (session_id,))
 
     def add_lost_partition(self, session_id: int, part: LostPartition) -> int:
         with self._lock, self._conn:
@@ -193,8 +297,10 @@ class RecoveryDatabase:
                 """
                 INSERT INTO lost_partitions
                 (session_id, start_offset, size_bytes, sector_size, filesystem, label,
-                 confidence, evidence, cluster_size, mft_offset, already_in_table)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 confidence, evidence, cluster_size, mft_offset, already_in_table,
+                 previous_drive_letter, estimated_history, detected_files_count,
+                 recoverable_files_count, partition_status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -208,10 +314,45 @@ class RecoveryDatabase:
                     part.cluster_size,
                     part.mft_offset,
                     1 if part.already_in_table else 0,
+                    part.previous_drive_letter or "Unknown",
+                    part.estimated_history or "Unknown",
+                    part.detected_files_count,
+                    part.recoverable_files_count,
+                    part.partition_status,
                 ),
             )
             part.id = int(cur.lastrowid)
             return part.id
+
+    def update_lost_partition_stats(
+        self,
+        part_id: int,
+        detected_files_count: int,
+        recoverable_files_count: int,
+        estimated_history: Optional[str] = None,
+        previous_drive_letter: Optional[str] = None,
+        label: Optional[str] = None,
+    ) -> None:
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT * FROM lost_partitions WHERE id = ?", (part_id,)).fetchone()
+            if row is None:
+                return
+            self._conn.execute(
+                """
+                UPDATE lost_partitions
+                SET detected_files_count = ?, recoverable_files_count = ?,
+                    estimated_history = ?, previous_drive_letter = ?, label = ?
+                WHERE id = ?
+                """,
+                (
+                    detected_files_count,
+                    recoverable_files_count,
+                    estimated_history if estimated_history is not None else row["estimated_history"],
+                    previous_drive_letter if previous_drive_letter is not None else row["previous_drive_letter"],
+                    label if label is not None else row["label"],
+                    part_id,
+                ),
+            )
 
     def add_files_batch(self, session_id: int, files: Iterable[RecoverableFile]) -> int:
         rows = []
@@ -238,6 +379,9 @@ class RecoveryDatabase:
                     sqlite3.Binary(f.resident_data) if f.resident_data is not None else None,
                     json.dumps(f.to_runs_tuples()),
                     1 if f.is_os_file else 0,
+                    1 if f.is_duplicate else 0,
+                    f.duplicate_of,
+                    f.content_hash,
                 )
             )
         if not rows:
@@ -249,8 +393,8 @@ class RecoveryDatabase:
                 (session_id, name, extension, category, folder_path, size_bytes,
                  source, filesystem, status, probability, is_deleted, disk_offset,
                  partition_offset, mft_record, created_time, modified_time, notes,
-                 resident_data, data_runs_json, is_os_file)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 resident_data, data_runs_json, is_os_file, is_duplicate, duplicate_of, content_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -306,6 +450,7 @@ class RecoveryDatabase:
         runs_raw = json.loads(row["data_runs_json"] or "[]")
         runs = [DataRun(disk_offset=r[0], length_bytes=r[1], is_sparse=bool(r[2])) for r in runs_raw]
         res_blob = row["resident_data"]
+        keys = set(row.keys())
         return RecoverableFile(
             id=row["id"],
             name=row["name"],
@@ -326,7 +471,10 @@ class RecoveryDatabase:
             notes=row["notes"] or "",
             resident_data=bytes(res_blob) if res_blob is not None else None,
             data_runs=runs,
-            is_os_file=bool(row["is_os_file"]) if "is_os_file" in row.keys() else False,
+            is_os_file=bool(row["is_os_file"]) if "is_os_file" in keys else False,
+            is_duplicate=bool(row["is_duplicate"]) if "is_duplicate" in keys else False,
+            duplicate_of=row["duplicate_of"] or "" if "duplicate_of" in keys else "",
+            content_hash=row["content_hash"] or "" if "content_hash" in keys else "",
         )
 
     def get_lost_partitions(self, session_id: int) -> List[LostPartition]:
@@ -335,22 +483,30 @@ class RecoveryDatabase:
                 "SELECT * FROM lost_partitions WHERE session_id = ? ORDER BY start_offset ASC",
                 (session_id,),
             )
-            return [
-                LostPartition(
-                    id=r["id"],
-                    start_offset=r["start_offset"],
-                    size_bytes=r["size_bytes"],
-                    sector_size=r["sector_size"],
-                    filesystem=r["filesystem"],
-                    label=r["label"],
-                    confidence=r["confidence"],
-                    evidence=r["evidence"],
-                    cluster_size=r["cluster_size"],
-                    mft_offset=r["mft_offset"],
-                    already_in_table=bool(r["already_in_table"]),
+            res: List[LostPartition] = []
+            for r in cur.fetchall():
+                keys = set(r.keys())
+                res.append(
+                    LostPartition(
+                        id=r["id"],
+                        start_offset=r["start_offset"],
+                        size_bytes=r["size_bytes"],
+                        sector_size=r["sector_size"],
+                        filesystem=r["filesystem"],
+                        label=r["label"],
+                        confidence=r["confidence"],
+                        evidence=r["evidence"],
+                        cluster_size=r["cluster_size"],
+                        mft_offset=r["mft_offset"],
+                        already_in_table=bool(r["already_in_table"]),
+                        previous_drive_letter=(r["previous_drive_letter"] or "Unknown") if "previous_drive_letter" in keys else "Unknown",
+                        estimated_history=(r["estimated_history"] or "Unknown") if "estimated_history" in keys else "Unknown",
+                        detected_files_count=int(r["detected_files_count"] or 0) if "detected_files_count" in keys else 0,
+                        recoverable_files_count=int(r["recoverable_files_count"] or 0) if "recoverable_files_count" in keys else 0,
+                        partition_status=(r["partition_status"] or "Deleted / Lost") if "partition_status" in keys else "Deleted / Lost",
+                    )
                 )
-                for r in cur.fetchall()
-            ]
+            return res
 
     def query_files(
         self,
@@ -362,6 +518,8 @@ class RecoveryDatabase:
         min_probability: int = 0,
         deleted_only: bool = False,
         hide_os_files: bool = False,
+        hide_duplicates: bool = False,
+        partition_offset: Optional[int] = None,
         source_filter: Optional[str] = None,
         order_by: str = "probability DESC, size_bytes DESC",
         limit: Optional[int] = None,
@@ -371,8 +529,13 @@ class RecoveryDatabase:
         params: list = [session_id]
 
         if category and category != "All":
-            clauses.append("category = ?")
-            params.append(category)
+            if category in ("Other", "Other Files"):
+                clauses.append("(category = 'Other Files' OR category = 'Other')")
+            elif category in ("Images", "Photos"):
+                clauses.append("(category = 'Images' OR category = 'Photos')")
+            else:
+                clauses.append("category = ?")
+                params.append(category)
         if extension:
             clauses.append("extension = ?")
             params.append(extension.lower().lstrip("."))
@@ -390,6 +553,11 @@ class RecoveryDatabase:
             clauses.append("is_deleted = 1")
         if hide_os_files:
             clauses.append("COALESCE(is_os_file, 0) = 0")
+        if hide_duplicates:
+            clauses.append("COALESCE(is_duplicate, 0) = 0")
+        if partition_offset is not None:
+            clauses.append("partition_offset = ?")
+            params.append(partition_offset)
         if source_filter and source_filter != "All":
             clauses.append("source LIKE ?")
             params.append(f"%{source_filter}%")
@@ -404,6 +572,7 @@ class RecoveryDatabase:
             "probability ASC",
             "category ASC, name ASC",
             "disk_offset ASC",
+            "modified_time DESC",
         }
         safe_order = order_by if order_by in allowed_orders else "probability DESC, size_bytes DESC"
 
@@ -442,6 +611,17 @@ class RecoveryDatabase:
             counts = {r["category"]: r["cnt"] for r in cur.fetchall()}
             counts["All"] = sum(counts.values())
             return counts
+
+    def get_extension_counts(self, session_id: int, hide_os_files: bool = False) -> List[Tuple[str, str, int]]:
+        """Return (category, extension, count) sorted by category and count descending."""
+        extra = " AND COALESCE(is_os_file, 0) = 0" if hide_os_files else ""
+        with self._lock:
+            cur = self._conn.execute(
+                f"SELECT category, extension, COUNT(*) AS cnt FROM recoverable_files "
+                f"WHERE session_id = ?{extra} GROUP BY category, extension ORDER BY category ASC, cnt DESC",
+                (session_id,),
+            )
+            return [(r["category"], r["extension"] or "(none)", int(r["cnt"])) for r in cur.fetchall()]
 
     def get_folder_paths(self, session_id: int, hide_os_files: bool = False) -> List[Tuple[str, int]]:
         extra = " AND COALESCE(is_os_file, 0) = 0" if hide_os_files else ""
@@ -499,6 +679,7 @@ class RecoveryDatabase:
                 "SELECT COUNT(*) FROM lost_partitions WHERE session_id = ?", (session_id,)
             ).fetchone()[0]
             notes = json.loads(srow["notes_json"] or "[]")
+            keys = set(srow.keys())
             return ScanSummary(
                 session_id=srow["id"],
                 device_id=srow["device_id"],
@@ -516,14 +697,30 @@ class RecoveryDatabase:
                 bad_sectors_count=srow["bad_sectors_count"] or 0,
                 zeroed_ratio=srow["zeroed_ratio"] or 0.0,
                 os_files_count=os_files,
+                scan_status=(srow["scan_status"] or "Completed") if "scan_status" in keys else "Completed",
+                progress_percent=float(srow["progress_percent"] or 0.0) if "progress_percent" in keys else 100.0,
+                found_folders_count=int(srow["found_folders_count"] or 0) if "found_folders_count" in keys else 0,
+                recoverable_files_count=int(srow["recoverable_files_count"] or (good_files + partial_files)) if "recoverable_files_count" in keys else (good_files + partial_files),
+                last_scanned_offset=int(srow["last_scanned_offset"] or 0) if "last_scanned_offset" in keys else 0,
+                block_size=int(srow["block_size"] or 4194304) if "block_size" in keys else 4194304,
+                target_partition_offset=srow["target_partition_offset"] if "target_partition_offset" in keys else None,
                 notes=notes,
             )
 
     def list_sessions(self) -> List[Dict]:
         with self._lock:
             cur = self._conn.execute(
-                "SELECT id, device_id, device_model, disk_size_bytes, scan_mode, started_at, finished_at "
-                "FROM scan_sessions ORDER BY id DESC LIMIT 50"
+                """
+                SELECT s.id, s.device_id, s.device_model, s.disk_size_bytes, s.scan_mode,
+                       s.started_at, s.finished_at, s.scan_status, s.progress_percent,
+                       s.last_scanned_offset, s.block_size, s.target_partition_offset,
+                       (SELECT COUNT(*) FROM lost_partitions lp WHERE lp.session_id = s.id) AS partitions_found,
+                       (SELECT COUNT(*) FROM recoverable_files rf WHERE rf.session_id = s.id) AS files_found,
+                       (SELECT COUNT(*) FROM recovery_log rl WHERE rl.session_id = s.id AND rl.status = 'Recovered') AS recovered_count
+                FROM scan_sessions s
+                ORDER BY s.id DESC
+                LIMIT 50
+                """
             )
             return [dict(r) for r in cur.fetchall()]
 

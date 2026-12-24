@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec file to build SSD_MASTER_DATA_RECOVERY.exe on Windows 10/11.
+"""PyInstaller spec file to build Partition_Data_Recovery.exe on Windows 10/11.
 
 Note: Run on Windows 10/11 with Administrator manifest enabled so the EXE can
 open \\\\.\\PhysicalDriveN in strictly read-only mode.
@@ -46,7 +46,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name="Advanced_SSD_Data_Recovery",
+    name="Partition_Data_Recovery",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

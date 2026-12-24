@@ -89,7 +89,7 @@ class WindowsPhysicalDiskReader(ReadOnlyBlockReader):
         )
         if handle in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF, None):
             err = ctypes.GetLastError()
-            hint = " Please run SSD MASTER DATA RECOVERY as Administrator." if err == 5 else ""
+            hint = " Please run Partition Data Recovery as Administrator." if err == 5 else ""
             raise OSError(err, f"Failed to open {device_id} read-only (Win32 error {err}).{hint}")
 
         self._kernel32 = kernel32

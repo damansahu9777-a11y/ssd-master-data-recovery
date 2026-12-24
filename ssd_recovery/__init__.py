@@ -1,7 +1,8 @@
-"""Advanced SSD Data Recovery Tool - Safe read-only forensic data recovery suite."""
+"""Partition Data Recovery - Advanced Professional Edition."""
 
-APP_NAME = "Advanced SSD Data Recovery Tool"
-APP_VERSION = "2.0.0"
-APP_ORG = "SSDMasterRecovery"
+APP_NAME = "Partition Data Recovery"
+APP_EDITION = "Advanced Professional Edition"
+APP_VERSION = "3.0.0"
+APP_ORG = "PartitionDataRecovery"
 
-__all__ = ["APP_NAME", "APP_VERSION", "APP_ORG"]
+__all__ = ["APP_NAME", "APP_EDITION", "APP_VERSION", "APP_ORG"]

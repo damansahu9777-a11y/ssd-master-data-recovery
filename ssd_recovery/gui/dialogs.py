@@ -191,7 +191,7 @@ class HindiGuideDialog(QDialog):
         browser = QTextBrowser()
         browser.setHtml(
             """
-            <h2 style="color:#58a6ff;">SSD MASTER DATA RECOVERY — त्वरित मार्गदर्शिका</h2>
+            <h2 style="color:#58a6ff;">Partition Data Recovery — त्वरित मार्गदर्शिका</h2>
             <p style="color:#e3b341;"><b>अत्यंत महत्वपूर्ण सुरक्षा निर्देश:</b></p>
             <ul>
               <li>अपनी 256GB SSD को <b>Format</b>, <b>Initialize</b> या <b>New Partition</b> न बनाएं।</li>
@@ -202,13 +202,11 @@ class HindiGuideDialog(QDialog):
             <h3 style="color:#3fb950;">डेटा रिकवर करने के चरण:</h3>
             <ol>
               <li>Windows पर ऐप को <b>Run as Administrator</b> से खोलें।</li>
-              <li>ऊपर दी गई ड्राइव सूची से अपनी <b>256GB SSD</b> चुनें (या <i>Open Disk Image</i> से `.img` चुनें)।</li>
-              <li>यदि समय हो तो पहले <b>Create Backup Image</b> बटन से दूसरी ड्राइव पर बैकअप इमेज बना लें।</li>
-              <li>हटाए गए वॉल्यूम को खोजने के लिए <b>Lost Partition Scan</b> चलाएं (NTFS/FAT32/exFAT + Backup Boot Sector)।</li>
-              <li>सभी फोटो, वीडियो, PDF, DOCX, ZIP/RAR को गहराई से खोजने के लिए <b>Deep Scan</b> चलाएं।</li>
-              <li>फ़ाइल फ़िल्टर (Photos, Videos, Documents, Audio, Archives) और फ़ोल्डर ट्री का उपयोग करें।</li>
-              <li>नीचे <b>Destination</b> में <b>दूसरी ड्राइव का फ़ोल्डर</b> चुनें और <b>Recover Selected</b> या <b>Recover All</b> दबाएं।</li>
-              <li><b>Export Report</b> से HTML/JSON/CSV रिपोर्ट सेव करें।</li>
+              <li><b>Connected Drives</b> पेज से अपनी <b>256GB SSD</b> चुनें (या <i>Open Disk Image</i> से `.img` चुनें)।</li>
+              <li>पहले <b>Create / Resume Disk Image</b> से किसी दूसरी ड्राइव पर बैकअप `.img` बना लें।</li>
+              <li><b>Lost Partitions</b> या <b>Deep Scan</b> पेज से हटाए गए NTFS/FAT32/exFAT पार्टीशन, फ़ोल्डर और RAW फ़ाइलें स्कैन करें।</li>
+              <li><b>File Types</b> और <b>File Paths</b> में <i>Hide Windows OS files</i> चालू रखकर केवल पर्सनल डेटा देखें व प्रीव्यू करें।</li>
+              <li><b>Recovery Center</b> में <b>दूसरी ड्राइव का फ़ोल्डर</b> चुनें और Recover Selected / All / Type / Folder / Partition दबाएं।</li>
             </ol>
             <p style="color:#8b949e;">नोट: आधुनिक SSD पर डिलीट के बाद यदि TRIM चल चुका हो, तो 0x00 से भरे ब्लॉक वापस नहीं पाए जा सकते। यह टूल ऐसे ब्लॉक्स को ईमानदारी से <i>TRIM-Zeroed</i> के रूप में दिखाता है।</p>
             """

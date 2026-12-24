@@ -583,15 +583,153 @@ def _find_ogg_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> O
     return None
 
 
+def _find_sqlite_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    """Exact SQLite 3 database size from page_size (offset 16) * page_count (offset 28)."""
+    hdr = reader.read_at(offset, 100)
+    if len(hdr) < 100 or hdr[0:16] != b"SQLite format 3\x00":
+        return None
+    raw_ps = struct.unpack_from(">H", hdr, 16)[0]
+    page_size = 65536 if raw_ps == 1 else raw_ps
+    if page_size < 512 or (page_size & (page_size - 1)) != 0:
+        return None
+    page_count = struct.unpack_from(">I", hdr, 28)[0]
+    if page_count == 0:
+        return None
+    total = page_size * page_count
+    if 512 <= total <= max_size and offset + total <= reader.size_bytes:
+        return total, "sqlite", 94
+    return None
+
+
+def _find_pe_exe_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    """Validate Windows PE header (MZ -> PE\\0\\0) and compute exact raw image size from section table."""
+    dos = reader.read_at(offset, 64)
+    if len(dos) < 64 or dos[0:2] != b"MZ":
+        return None
+    pe_off = struct.unpack_from("<I", dos, 60)[0]
+    if pe_off < 64 or pe_off > 4096 or offset + pe_off + 24 > reader.size_bytes:
+        return None
+    pe_hdr = reader.read_at(offset + pe_off, 512)
+    if len(pe_hdr) < 24 or pe_hdr[0:4] != b"PE\x00\x00":
+        return None
+    num_sec = struct.unpack_from("<H", pe_hdr, 6)[0]
+    opt_size = struct.unpack_from("<H", pe_hdr, 20)[0]
+    chars = struct.unpack_from("<H", pe_hdr, 22)[0]
+    if num_sec == 0 or num_sec > 96 or opt_size > 512:
+        return None
+    sec_start = pe_off + 24 + opt_size
+    sec_table = reader.read_at(offset + sec_start, num_sec * 40)
+    if len(sec_table) < num_sec * 40:
+        return None
+    max_end = sec_start + num_sec * 40
+    for i in range(num_sec):
+        raw_size = struct.unpack_from("<I", sec_table, i * 40 + 16)[0]
+        raw_ptr = struct.unpack_from("<I", sec_table, i * 40 + 20)[0]
+        if raw_ptr > 0 and raw_size > 0:
+            max_end = max(max_end, raw_ptr + raw_size)
+    if 512 <= max_end <= max_size and offset + max_end <= reader.size_bytes:
+        ext = "dll" if (chars & 0x2000) else "exe"
+        return max_end, ext, 86
+    return None
+
+
+def _find_rtf_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    limit = min(max_size, reader.size_bytes - offset, 16 * 1024 * 1024)
+    pos = 0
+    depth = 0
+    while pos < limit:
+        buf = reader.read_at(offset + pos, min(65536, limit - pos))
+        if not buf:
+            break
+        for i, b in enumerate(buf):
+            if b == ord("{"):
+                depth += 1
+            elif b == ord("}"):
+                depth -= 1
+                if depth <= 0 and pos + i >= 8:
+                    return pos + i + 1, "rtf", 84
+        pos += len(buf)
+    return None
+
+
+def _find_xml_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    limit = min(max_size, reader.size_bytes - offset, 8 * 1024 * 1024)
+    buf = reader.read_at(offset, limit)
+    if not buf:
+        return None
+    z = buf.find(b"\x00")
+    end = z if z != -1 else len(buf)
+    if end >= 16 and b">" in buf[:end]:
+        return end, "xml", 72
+    return None
+
+
+def _find_gzip_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    hdr = reader.read_at(offset, 10)
+    if len(hdr) < 10 or hdr[0:3] != b"\x1f\x8b\x08":
+        return None
+    limit = min(max_size, reader.size_bytes - offset, 64 * 1024 * 1024)
+    pos = 10
+    while pos < limit:
+        buf = reader.read_at(offset + pos, min(65536, limit - pos))
+        if not buf:
+            break
+        z = buf.find(b"\x00" * 512)
+        if z != -1 and pos + z >= 16:
+            return pos + z, "gz", 64
+        pos += len(buf)
+    return min(limit, 512 * 1024), "gz", 55
+
+
+def _find_tar_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    hdr = reader.read_at(offset, 512)
+    if len(hdr) < 512 or hdr[257:262] != b"ustar":
+        return None
+    limit = min(max_size, reader.size_bytes - offset, 128 * 1024 * 1024)
+    pos = 0
+    while pos + 512 <= limit:
+        blk = reader.read_at(offset + pos, 512)
+        if len(blk) < 512:
+            break
+        if blk == b"\x00" * 512:
+            return pos + 512, "tar", 84
+        if blk[257:262] != b"ustar":
+            break
+        size_oct = blk[124:136].rstrip(b"\x00 ").decode("ascii", errors="ignore")
+        try:
+            fsize = int(size_oct, 8) if size_oct else 0
+        except ValueError:
+            break
+        pos += 512 + ((fsize + 511) // 512) * 512
+    return (pos, "tar", 70) if pos >= 512 else None
+
+
+def _find_mpeg_size(reader: ReadOnlyBlockReader, offset: int, max_size: int) -> Optional[Tuple[int, str, int]]:
+    limit = min(max_size, reader.size_bytes - offset, 128 * 1024 * 1024)
+    pos = 0
+    while pos < limit:
+        buf = reader.read_at(offset + pos, min(128 * 1024, limit - pos))
+        if not buf:
+            break
+        idx = buf.find(b"\x00\x00\x01\xb9")  # MPEG Program End Code
+        if idx != -1:
+            return pos + idx + 4, "mpg", 80
+        z = buf.find(b"\x00" * 2048)
+        if z != -1 and pos + z >= 4096:
+            return pos + z, "mpg", 62
+        pos += max(1, len(buf) - 4)
+    return None
+
+
 SIGNATURES: List[FileSignature] = [
-    FileSignature(1, "JPEG Image", "jpg", "Photos", b"\xff\xd8\xff", 32 * 1024 * 1024, sub_check=_sub_jpeg, size_finder=_find_jpeg_size),
-    FileSignature(2, "PNG Image", "png", "Photos", b"\x89PNG\r\n\x1a\n", 64 * 1024 * 1024, size_finder=_find_png_size),
-    FileSignature(3, "GIF Image", "gif", "Photos", b"GIF89a", 20 * 1024 * 1024, size_finder=_find_gif_size),
-    FileSignature(4, "GIF Image", "gif", "Photos", b"GIF87a", 20 * 1024 * 1024, size_finder=_find_gif_size),
-    FileSignature(5, "BMP Image", "bmp", "Photos", b"BM", 128 * 1024 * 1024, sub_check=_sub_bmp, size_finder=_find_bmp_size),
-    FileSignature(6, "TIFF / RAW Photo (LE)", "tiff", "Photos", b"II*\x00", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
-    FileSignature(7, "TIFF / RAW Photo (BE)", "tiff", "Photos", b"MM\x00*", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
-    FileSignature(8, "WebP Image", "webp", "Photos", b"RIFF", 32 * 1024 * 1024, sub_check=_sub_riff_webp, size_finder=_find_riff_size("webp")),
+    FileSignature(1, "JPEG Image", "jpg", "Images", b"\xff\xd8\xff", 32 * 1024 * 1024, sub_check=_sub_jpeg, size_finder=_find_jpeg_size),
+    FileSignature(2, "PNG Image", "png", "Images", b"\x89PNG\r\n\x1a\n", 64 * 1024 * 1024, size_finder=_find_png_size),
+    FileSignature(3, "GIF Image", "gif", "Images", b"GIF89a", 20 * 1024 * 1024, size_finder=_find_gif_size),
+    FileSignature(4, "GIF Image", "gif", "Images", b"GIF87a", 20 * 1024 * 1024, size_finder=_find_gif_size),
+    FileSignature(5, "BMP Image", "bmp", "Images", b"BM", 128 * 1024 * 1024, sub_check=_sub_bmp, size_finder=_find_bmp_size),
+    FileSignature(6, "TIFF / RAW Photo (LE)", "tiff", "Images", b"II*\x00", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
+    FileSignature(7, "TIFF / RAW Photo (BE)", "tiff", "Images", b"MM\x00*", 80 * 1024 * 1024, sub_check=_sub_tiff_or_raw, size_finder=_find_tiff_raw_size),
+    FileSignature(8, "WebP Image", "webp", "Images", b"RIFF", 32 * 1024 * 1024, sub_check=_sub_riff_webp, size_finder=_find_riff_size("webp")),
     FileSignature(9, "MP4 / MOV / 3GP Video", "mp4", "Videos", b"ftyp", 2 * 1024 * 1024 * 1024, header_offset=4, sub_check=_sub_mp4_or_mov, size_finder=_find_iso_bmff_size),
     FileSignature(10, "AVI Video", "avi", "Videos", b"RIFF", 2 * 1024 * 1024 * 1024, sub_check=_sub_riff_avi, size_finder=_find_riff_size("avi")),
     FileSignature(11, "MKV / WebM Video", "mkv", "Videos", b"\x1a\x45\xdf\xa3", 2 * 1024 * 1024 * 1024, size_finder=_find_mkv_size),
@@ -607,6 +745,13 @@ SIGNATURES: List[FileSignature] = [
     FileSignature(21, "AAC Audio (ADTS)", "aac", "Audio", b"\xff\xf1", 32 * 1024 * 1024, sub_check=_sub_aac_adts, size_finder=_find_aac_size),
     FileSignature(22, "WMV / WMA (ASF)", "wmv", "Videos", bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"), 2 * 1024 * 1024 * 1024, size_finder=_find_asf_wmv_size),
     FileSignature(23, "OGG Audio / Video", "ogg", "Audio", b"OggS", 128 * 1024 * 1024, size_finder=_find_ogg_size),
+    FileSignature(24, "SQLite 3 Database", "sqlite", "Databases", b"SQLite format 3\x00", 512 * 1024 * 1024, size_finder=_find_sqlite_size),
+    FileSignature(25, "Windows Executable (PE)", "exe", "Executables", b"MZ", 128 * 1024 * 1024, size_finder=_find_pe_exe_size),
+    FileSignature(26, "RTF Document", "rtf", "Documents", b"{\\rtf1", 32 * 1024 * 1024, size_finder=_find_rtf_size),
+    FileSignature(27, "XML Document", "xml", "Other Files", b"<?xml ", 16 * 1024 * 1024, size_finder=_find_xml_size),
+    FileSignature(28, "GZIP Archive", "gz", "Archives", b"\x1f\x8b\x08", 128 * 1024 * 1024, size_finder=_find_gzip_size),
+    FileSignature(29, "TAR Archive", "tar", "Archives", b"ustar", 256 * 1024 * 1024, header_offset=257, size_finder=_find_tar_size),
+    FileSignature(30, "MPEG Video", "mpg", "Videos", b"\x00\x00\x01\xba", 1024 * 1024 * 1024, size_finder=_find_mpeg_size),
 ]
 
 SIG_BY_ID = {s.sig_id: s for s in SIGNATURES}

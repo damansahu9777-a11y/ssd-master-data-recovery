@@ -1,103 +1,102 @@
-# SSD MASTER DATA RECOVERY — उपयोगकर्ता पुस्तिका (Hindi User Manual)
+# Partition Data Recovery (`v3.0.0`) — उपयोगकर्ता पुस्तिका (Hindi User Manual)
 
-यह मार्गदर्शिका आपको आपकी **डिलीट हुई 256GB एक्सटर्नल SSD** से सुरक्षित तरीके से पुरानी फोटो, वीडियो, दस्तावेज़, ऑडियो, ZIP/RAR और फ़ोल्डर वापस पाने में मदद करेगी।
+यह मार्गदर्शिका आपको आपकी **डिलीट हुई, फ़ॉर्मेट हुई या री-पार्टीशन की गई 256GB एक्सटर्नल SSD** से सुरक्षित तरीके से पुरानी फोटो, वीडियो, दस्तावेज़, ऑडियो, डेटाबेस, आर्काइव और पुराने फ़ोल्डर वापस पाने में मदद करेगी।
 
 ---
 
 ## 1. अत्यंत महत्वपूर्ण सुरक्षा नियम (पहले अवश्य पढ़ें)
 
 1. अपनी 256GB SSD को **Format (फ़ॉर्मेट) बिल्कुल न करें**।
-2. Windows Disk Management में **Initialize Disk** या **New Simple Volume** न बनाएं।
-3. **CHKDSK** या किसी भी ऑटोमैटिक फ़ाइलसिस्टम रिपेयर टूल को न चलाएं।
-4. अपनी मूल SSD में कोई भी नई फ़ाइल **कॉपी/सेव न करें**।
-5. यह सॉफ़्टवेयर आपकी SSD को हमेशा **STRICT READ-ONLY (केवल पढ़ने योग्य)** मोड में खोलता है — यह मूल ड्राइव पर एक भी बाइट नहीं लिखता।
-6. रिकवर की गई फ़ाइलें हमेशा **किसी अलग हार्ड ड्राइव या दूसरी SSD** (जैसे `D:\Recovered_Data` या अलग एक्सटर्नल HDD) में सेव करें।
-7. यदि आप एक ही ड्राइव चुन लेते हैं, तो सॉफ़्टवेयर अपने आप **SAFETY BLOCK** दिखाकर रोक देगा।
+2. Windows Disk Management में **Initialize Disk** या नया पार्टीशन न बनाएं।
+3. **CHKDSK** या किसी भी ऑटोमैटिक रिपेयर टूल को न चलाएं।
+4. मूल SSD में कोई भी नई फ़ाइल या यह सॉफ़्टवेयर इंस्टॉल **न करें**।
+5. यह सॉफ़्टवेयर आपकी SSD को हमेशा **STRICT READ-ONLY (केवल पढ़ने योग्य)** मोड में खोलता है।
+6. रिकवर की गई फ़ाइलें और डिस्क बैकअप इमेज (`.img`) हमेशा **किसी अलग फिजिकल ड्राइव/HDD/SSD** में सेव करें — एक ही ड्राइव चुनने पर सॉफ़्टवेयर **SAFETY BLOCK** से रोक देता है।
 
-> **SSD TRIM के बारे में ईमानदार जानकारी:**  
-> आधुनिक SSD पर जब कोई वॉल्यूम/पार्टीशन डिलीट होता है, तो Windows या SSD कंट्रोलर कई बार `TRIM` कमांड चला देता है। TRIM से मिटाए गए ब्लॉक्स में केवल `0x00` (शून्य) बचता है जिसे दुनिया का कोई भी सॉफ़्टवेयर रिकवर नहीं कर सकता। **SSD MASTER DATA RECOVERY** ऐसे ब्लॉक्स को ईमानदारी से **`TRIM-Zeroed`** और कम प्रतिशत (0–10%) के साथ दिखाता है ताकि आप गुमराह न हों।
-
----
-
-## 2. इंस्टॉलेशन (Windows 10/11)
-
-### तरीका 1: Windows `.exe` फ़ाइल से
-1. `build_windows.bat` चलाकर (या GitHub Actions से डाउनलोड करके) `SSD_MASTER_DATA_RECOVERY.exe` प्राप्त करें।
-2. फ़ाइल पर **Right-Click → Run as Administrator** चुनें (क्योंकि Windows पर `\\.\PhysicalDriveN` पढ़ने के लिए Administrator अनुमति ज़रूरी होती है)।
-
-### तरीका 2: Python सोर्स कोड से
-1. Python 3.10 या नया संस्करण इंस्टॉल करें।
-2. Administrator PowerShell खोलें और प्रोजेक्ट फ़ोल्डर में जाएं:
-   ```powershell
-   pip install -r requirements.txt
-   python main.py
-   ```
+> **SSD TRIM और ओवरराइट की सच्चाई:**  
+> यदि पुराने पार्टीशन पर नया Windows इंस्टॉल हुआ है या SSD कंट्रोलर ने `TRIM` चला दिया है, तो ओवरराइट हुए सेक्टर या `0x00` (TRIM-Zeroed) सेक्टर कोई भी सॉफ़्टवेयर वापस नहीं ला सकता। **Partition Data Recovery** केवल वास्तविक उपलब्ध डेटा दिखाता है और TRIM ब्लॉक्स को ईमानदारी से `TRIM-Zeroed` चिह्नित करता है।
 
 ---
 
-## 3. आपकी 256GB SSD से डेटा रिकवर करने के चरण
+## 2. इंस्टॉलेशन (Windows 10 / 11 — 64-bit)
 
-### चरण 1: अपनी SSD को पहचानें और चुनें
-- सॉफ़्टवेयर खुलते ही ऊपर **Connected Disks & Disk Images** तालिका में सभी जुड़े हुए SSD/HDD दिखेंगे।
-- अपनी **256GB External SSD** को Model और Capacity देखकर क्लिक करें।
-- (वैकल्पिक) यदि आपके पास पहले से `.img` / `.dd` डिस्क इमेज है, तो **Open Disk Image** बटन से खोलें।
+### तरीका 1: `Partition_Data_Recovery_Setup.exe` से इंस्टॉल करें (सबसे आसान)
+1. GitHub Releases (`v3.0.0`) से `Partition_Data_Recovery_Setup.exe` डाउनलोड करें (इसे अपनी दूसरी ड्राइव पर सेव करें)।
+2. फ़ाइल पर **Right-Click → Run as Administrator** चुनें।
+3. सेटअप पूरा करें — यह Desktop शॉर्टकट, हिंदी मैनुअल और Uninstaller के साथ इंस्टॉल हो जाएगा।
 
-### चरण 2: पहले बैकअप इमेज बनाएं (अनुशंसित / Recommended)
-- **Create Backup Image** बटन पर क्लिक करें।
-- किसी दूसरी ड्राइव (जिसमें कम से कम 256GB खाली जगह हो) पर `.img` फ़ाइल सेव करने की जगह चुनें।
-- यह बैड सेक्टर को छोड़कर सुरक्षित सेक्टर-दर-सेक्टर कॉपी और SHA-256 चेकसम बना देता है।
+### तरीका 2: पोर्टेबल `.exe` बंडल से चलाएं
+- `Partition_Data_Recovery_v3.0.0_Win64.zip` या `Partition_Data_Recovery.exe` को किसी अलग ड्राइव पर निकालें और **Run as Administrator** करके चलाएं।
 
-### चरण 3: सही स्कैन चुनें
-आपके डिलीट हुए पार्टीशन के लिए 3 विकल्प हैं:
-- **⚡ Quick Scan:** केवल वर्तमान पार्टीशन टेबल और सक्रिय फ़ाइलसिस्टम पढ़ता है (तेज़)।
-- **🔎 Lost Partition Scan:** पूरी SSD में हटाए गए **NTFS, FAT32 और exFAT** पार्टीशन के Primary और Backup Boot Sectors खोजता है, और मूल फ़ोल्डर व फ़ाइलनाम पुनर्निर्माण करता है।
-- **🧬 Deep Scan (FS + RAW Carving):** Lost Partition Scan के साथ-साथ पूरी ड्राइव पर फ़ाइल सिग्नेचर (JPG, PNG, RAW, MP4, MOV, AVI, MKV, PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, MP3, WAV, AAC, ZIP, RAR, 7Z) से भी फ़ाइलें खोजता है।
-
-> **सुझाव:** पहले **Lost Partition Scan** चलाएं। यदि सब फ़ाइलें न मिलें, तो **Deep Scan** चलाएं।
-
-### चरण 4: फ़ाइलें फ़िल्टर और प्रीव्यू करें
-- बाईं ओर **File Type Filters** से चुनें:
-  - `Photos` (JPG, JPEG, PNG, RAW आदि)
-  - `Videos` (MP4, MOV, AVI, MKV आदि)
-  - `Documents` (PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX)
-  - `Audio` (MP3, WAV, AAC, FLAC)
-  - `Archives` (ZIP, RAR, 7Z)
-- **Recovered Folder Tree** में किसी भी पुराने फ़ोल्डर पर क्लिक करके उसके अंदर की फ़ाइलें देखें।
-- **Deleted files only** चेकबॉक्स से सिर्फ़ डिलीट फ़ाइलें देखें।
-- **Min Prob.** स्लाइडर से केवल उच्च संभावना (जैसे ≥75%) वाली फ़ाइलें फ़िल्टर करें।
-- किसी भी फ़ाइल पर क्लिक करके दाईं ओर **Preview** (फोटो / वीडियो फ्रेम यदि FFmpeg इंस्टॉल हो) या **Hex / Text** टैब में डेटा जांचें।
-
-### चरण 5: दूसरी ड्राइव पर सुरक्षित रिकवरी करें
-1. जिन फ़ाइलों को वापस लाना चाहते हैं, उनके सामने **✓ (Check)** लगाएं (या **Check Visible** दबाएं)।
-2. नीचे **Recovery Destination** में **Browse...** दबाकर **किसी अलग हार्ड ड्राइव/SSD** का फ़ोल्डर चुनें।
-3. **Preserve original folders** को चालू रखें ताकि पुराने फ़ोल्डर/सबफ़ोल्डर वैसे ही बनें।
-4. चुनी हुई फ़ाइलों के लिए **Recover Selected** या सभी दिख रही फ़ाइलों के लिए **Recover All** दबाएं।
-5. यह सॉफ़्टवेयर पहले से मौजूद फ़ाइलों को कभी **Overwrite** नहीं करता — नाम टकराने पर `_recovered_1` जोड़ देता है।
-
-### चरण 6: स्कैन रिपोर्ट सेव करें
-- ऊपर दाईं ओर **Export Report** बटन पर क्लिक करें।
-- **HTML**, **JSON**, या **CSV** फ़ॉर्मेट में पूरी रिपोर्ट सेव करें (जिसमें कुल फ़ाइलें, पार्टीशन, TRIM प्रतिशत और बैड सेक्टर का विवरण रहता है)।
+### तरीका 3: Python सोर्स कोड से
+```powershell
+pip install -r requirements.txt
+python main.py
+```
 
 ---
 
-## 4. रिकवरी संभावना (Probability) और स्थिति का अर्थ
+## 3. सॉफ़्टवेयर के मुख्य 12 पेज (Left Sidebar)
+
+1. **Dashboard:** सोर्स डिस्क चुनने, Quick Scan, Lost Partitions, Deep Scan और Recovery Center का सरल होम पैनल।
+2. **Connected Drives:** जुड़ी हुई SSD/HDD की पूरी जानकारी (Model, Capacity, Logical/Physical Sector Size, USB Bridge नोट्स, TRIM जांच और Resumable Disk Imaging)।
+3. **Partition Manager:** वर्तमान, डिलीट, फ़ॉर्मेट और ओवरलैप होने वाले पार्टीशन का पूरा नक्शा।
+4. **Lost Partitions:** पुराने डिलीट/फ़ॉर्मेट हुए पार्टीशन का इतिहास — **Previous Partition Name**, **Previous Drive Letter** (यदि सबूत मिले तो, वरना `Unknown`), **Previous File System**, **Start/End Sector**, **Estimated History**, और मिलने वाली फ़ाइलों की संख्या।
+5. **File Types:** श्रेणी के अनुसार फ़िल्टर — **Images, Videos, Documents, Audio, Archives, Databases, Executables, Other Files**।
+6. **File Paths:** पुराने फ़ोल्डर और सबफ़ोल्डर की ट्री संरचना (Original Path, Parent Folder, Size, Type, Modified Date, Status)।
+7. **Quick Scan** और 8. **Deep Scan:** तीन-पैनल (Left: फ़िल्टर व फ़ोल्डर ट्री | Center: फ़ाइल सूची, सर्च व सॉर्टिंग | Right: Live Preview) तथा **Pause / Resume / Stop / Save Session** बटन।
+9. **Scan History:** पुराने सेव किए गए स्कैन को **बिना दोबारा डिस्क स्कैन किए खोलें** या बीच में रुके Deep Scan को **Resume** करें।
+10. **Recovery Center:** **Recover Selected**, **Recover All Checked**, **By File Type**, **By Folder**, **By Partition** के विकल्प + HTML/JSON/CSV रिपोर्ट एक्सपोर्ट।
+11. **Settings:** Dark/Light थीम, Deep Scan Block Size (1 MB – 16 MB), `Hide Windows OS files` (सिर्फ़ निजी डेटा पर ध्यान देने के लिए) और `Hide duplicate carved files`।
+12. **About Software:** इंजन स्थिति (C++17 एक्सेलरेटर / FFmpeg) और सुरक्षा विवरण।
+
+---
+
+## 4. 256GB SSD से डेटा रिकवर करने के आसान चरण
+
+### चरण 1: अपनी SSD पहचानें और डिस्क इमेज बनाएं (Recommended)
+1. **Connected Drives** या **Dashboard** पर अपनी **256GB External SSD** (`~238.47 GB`) चुनें।
+2. **Backup Image** दबाकर किसी **दूसरी बड़ी हार्ड ड्राइव** पर `.img` बैकअप सेव करें (यदि इमेज बीच में रुक जाए, तो बाद में उसी जगह से Resume भी हो सकती है)।
+
+### चरण 2: पहले Lost Partitions और फिर Deep Scan चलाएं
+1. **Lost Partitions** या **Deep Scan** पर जाएं और **Start Deep Scan** दबाएं (पूरी री-पार्टीशन SSD के लिए **Full Disk Scan** चुनें)।
+2. इसमें **Pause**, **Resume**, **Stop**, और **Save Session** उपलब्ध हैं — आप बड़ी 256GB ड्राइव का स्कैन सेव करके बाद में आगे बढ़ा सकते हैं।
+3. **Settings** में **Hide Windows OS files** चालू रखें ताकि `C:\Windows` सिस्टम फ़ाइलें हट जाएं और आपकी फोटो, वीडियो व दस्तावेज़ पहले दिखें।
+
+### चरण 3: फ़ाइलें जांचें और Live Preview देखें
+- Center पैनल में किसी भी फ़ाइल पर क्लिक करके Right पैनल में **Live Preview** देखें:
+  - फोटो (JPG, PNG, BMP, GIF, TIFF, WEBP)
+  - दस्तावेज़ (PDF, TXT, CSV, RTF, DOCX, XLSX, PPTX)
+  - ऑडियो/आर्काइव (WAV, MP3, FLAC, ZIP, TAR, 7Z, RAR)
+  - वीडियो थंबनेल (यदि सिस्टम में `ffmpeg` इंस्टॉल हो)
+- यदि किसी फ़ाइल में `"Preview Not Available - File Can Still Be Recovered"` दिखे (जैसे `.exe` या विशेष फॉर्मेट), तो घबराएं नहीं — फ़ाइल सुरक्षित रूप से रिकवर हो सकती है (सॉफ़्टवेयर सुरक्षा के लिए किसी `.exe`/स्क्रिप्ट को रन नहीं करता)।
+
+### चरण 4: दूसरी ड्राइव में सुरक्षित रिकवरी करें
+1. **Recovery Center** पर जाएं (या Center पैनल में फ़ाइलें Check करके **Recover Checked** दबाएं)।
+2. **Browse Destination** से **किसी दूसरी हार्ड ड्राइव** का फ़ोल्डर चुनें।
+3. अपनी ज़रूरत के अनुसार **Recover Selected**, **Recover By File Type**, **Recover By Folder**, या **Recover By Partition** चलाएं।
+4. सॉफ़्टवेयर पहले से मौजूद फ़ाइलों को **Overwrite** नहीं करता और हर रिकवर की गई फ़ाइल का SHA-256 सत्यापन लॉग रखता है।
+
+---
+
+## 5. रिकवरी संभावना (Probability) और स्थिति का अर्थ
 
 | स्थिति (Status) | संभावना | अर्थ |
 |---|---|---|
-| **Good** (हरा) | 75% – 99% | क्लस्टर/सिग्नेचर सुरक्षित हैं; फ़ाइल ठीक से खुलने की उच्च संभावना। |
-| **Partial** (पीला) | 35% – 74% | फ़ाइल आंशिक रूप से टुकड़ों (fragmented) में है या कुछ सेक्टर ज़ीरो/बैड हैं। |
-| **Poor** (लाल) | 1% – 34% | डेटा काफी क्षतिग्रस्त या ओवरराइट होने की संभावना। |
-| **TRIM-Zeroed** (लाल) | 0% – 5% | सैंपल किए गए सभी ब्लॉक `0x00` हैं — SSD TRIM द्वारा मिटाया गया। |
+| **Good** (हरा) | 75% – 99% | मेटाडेटा या फ़ाइल सिग्नेचर सुरक्षित हैं; फ़ाइल ठीक से खुलने की प्रबल संभावना। |
+| **Partial** (पीला) | 35% – 74% | फ़ाइल आंशिक रूप से टुकड़ों में है या कुछ सेक्टर अधूरे/बैड हैं। |
+| **Poor** (लाल) | 1% – 34% | डेटा काफी क्षतिग्रस्त या आंशिक रूप से ओवरराइट है। |
+| **TRIM-Zeroed** (लाल) | 0% – 5% | सैंपल किए गए ब्लॉक `0x00` हैं — SSD TRIM द्वारा मिटाया जा चुका है। |
 
 ---
 
-## 5. सामान्य समस्याएँ और समाधान (Troubleshooting)
+## 6. सामान्य समस्याएँ और समाधान (Troubleshooting)
 
 - **PhysicalDrive नहीं दिख रहे / Access Denied:**  
-  सॉफ़्टवेयर को **Run as Administrator** से खोलें।
+  सॉफ़्टवेयर पर Right-Click करके **Run as Administrator** चुनें।
 - **वीडियो प्रीव्यू नहीं दिख रहा:**  
-  सिस्टम पर `ffmpeg` इंस्टॉल कर के PATH में जोड़ें। फ़ाइल फिर भी पूरी तरह रिकवर की जा सकती है।
+  सिस्टम पर `ffmpeg` इंस्टॉल करके PATH में जोड़ें। प्रीव्यू के बिना भी वीडियो पूरी तरह रिकवर हो सकता है।
 - **लॉग फ़ाइल कहाँ मिलती है?**  
-  सभी विस्तृत रिकवरी लॉग `%USERPROFILE%\.ssd_master_recovery\logs\recovery.log` और ऐप के **Recovery Logs** टैब में रहते हैं।
-- **अत्यधिक संवेदनशील या ज़रूरी डेटा (यदि TRIM या हार्डवेयर फेलियर हो):**  
-  यदि स्कैन में `Zeroed / TRIM %` बहुत अधिक (90%+) दिखे या SSD बार-बार डिस्कनेक्ट हो, तो ड्राइव को तुरंत डिस्कनेक्ट करें और किसी **Professional Data Recovery Lab (PC-3000 हार्डवेयर)** से संपर्क करें।
+  विस्तृत रिकवरी लॉग `%USERPROFILE%\.ssd_master_recovery\logs\recovery.log` में सुरक्षित रहते हैं।
+- **यदि TRIM 90%+ दिखे या SSD बार-बार डिस्कनेक्ट हो:**  
+  तुरंत स्कैन रोककर SSD हटा दें और किसी **Professional Data Recovery Lab (PC-3000 हार्डवेयर)** की मदद लें।

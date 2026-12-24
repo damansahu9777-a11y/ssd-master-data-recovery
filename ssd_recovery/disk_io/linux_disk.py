@@ -46,7 +46,7 @@ def enumerate_linux_disks() -> List[DiskInfo]:
     disks: List[DiskInfo] = []
     try:
         proc = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,MOUNTPOINT,LOG-SEC"],
+            ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,RM,MOUNTPOINT,LOG-SEC,PHY-SEC"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -72,19 +72,24 @@ def enumerate_linux_disks() -> List[DiskInfo]:
                 if child.get("mountpoint"):
                     mps.append(child["mountpoint"])
             is_system = "/" in mps
+            tran = str(dev.get("tran") or "Unknown").upper()
+            log_sec = max(512, int(dev.get("log-sec") or 512))
+            phys_sec = max(log_sec, int(dev.get("phy-sec") or log_sec))
             disks.append(
                 DiskInfo(
                     device_id=str(dev.get("path") or f"/dev/{name}"),
                     model=str(dev.get("model") or name).strip(),
                     serial=str(dev.get("serial") or "").strip(),
-                    interface=str(dev.get("tran") or "Unknown").upper(),
+                    interface=tran,
                     media_type=media,
                     size_bytes=size,
-                    sector_size=max(512, int(dev.get("log-sec") or 512)),
+                    sector_size=log_sec,
+                    physical_sector_size=phys_sec,
                     is_removable=bool(dev.get("rm")),
                     is_image=False,
                     is_system=is_system,
                     trim_supported=(media == "SSD"),
+                    usb_bridge_note=("USB bridge may mask direct TRIM/SMART queries." if tran == "USB" else ""),
                     mount_points=mps,
                 )
             )

@@ -37,6 +37,8 @@ jobs:
           g++ -O3 -std=c++17 -shared native\fast_scanner.cpp -o native\fast_scanner.dll -static-libgcc -static-libstdc++
 
       - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest -v
 
       - name: Build Portable Windows Executable
@@ -50,26 +52,26 @@ jobs:
       - name: Package Windows Portable Bundle
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist\Advanced_SSD_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" -Force
+          Compress-Archive -Path "dist\Partition_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" -Force
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Advanced-SSD-Data-Recovery-v2.0.0-Win64
+          name: Partition-Data-Recovery-v3.0.0-Win64
           path: |
-            dist/Advanced_SSD_Data_Recovery_Setup.exe
-            dist/Advanced_SSD_Data_Recovery.exe
-            dist/Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip
+            dist/Partition_Data_Recovery_Setup.exe
+            dist/Partition_Data_Recovery.exe
+            dist/Partition_Data_Recovery_v3.0.0_Win64.zip
 
-      - name: Publish GitHub Release v2.0.0
+      - name: Publish GitHub Release v3.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v2.0.0"
+          $tag = "v3.0.0"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\Advanced_SSD_Data_Recovery_Setup.exe" "dist\Advanced_SSD_Data_Recovery.exe" "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" --clobber
+            gh release upload $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" --clobber
           } else {
-            gh release create $tag "dist\Advanced_SSD_Data_Recovery_Setup.exe" "dist\Advanced_SSD_Data_Recovery.exe" "dist\Advanced_SSD_Data_Recovery_v2.0.0_Win64.zip" --title "Advanced SSD Data Recovery Tool v2.0.0 (Windows 10/11)" --notes "Includes: Setup.exe installer (with Desktop shortcut & Uninstaller), portable EXE, C++17 fast_scanner.dll, Hide Windows OS filter (personal data priority), Resumable SHA-256 Disk Imaging, Dark/Light Mode, TRIM diagnostics, Full Disk Scan, and Hindi User Manual."
+            gh release create $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.0.0_Win64.zip" --title "Partition Data Recovery v3.0.0 — Advanced Professional Edition (Windows 10/11)" --notes "Major upgrade: 12-page Partition Data Recovery suite, custom read-only window bar, Lost Partition history (name/drive letter/history), 3-panel scan workspace with live telemetry + Pause/Resume/Stop/Save Session checkpoints, NTFS \$I30 index recovery, expanded carving (Databases/Executables/Archives/Documents/Media + dedup), Live Document/Archive/Media Preview, 5-mode Recovery Center, and Hindi User Manual."
           }

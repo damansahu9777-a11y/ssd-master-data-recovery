@@ -1,9 +1,9 @@
-"""Background QThread workers for non-blocking disk scanning, imaging, recovery, and previews."""
+"""Background QThread workers for non-blocking disk scanning (with pause/resume/stop), imaging, recovery, and previews."""
 
 from __future__ import annotations
 
 import threading
-from typing import List
+from typing import List, Optional
 
 from PySide6.QtCore import QThread, Signal
 
@@ -11,7 +11,7 @@ from ..database import RecoveryDatabase
 from ..disk_io import open_disk_readonly
 from ..engine import PreviewData, RecoveryScanner, RecoveryWriter, build_preview
 from ..imaging import DiskImager, ImageResult
-from ..models import DiskInfo, RecoverableFile, RecoveryResult, ScanMode, ScanProgress
+from ..models import DiskInfo, LostPartition, RecoverableFile, RecoveryResult, ScanMode, ScanProgress
 
 
 class ScanWorker(QThread):
@@ -19,24 +19,47 @@ class ScanWorker(QThread):
     finished_ok = Signal(int)   # session_id
     failed = Signal(str)
 
-    def __init__(self, db: RecoveryDatabase, disk: DiskInfo, mode: ScanMode, parent=None):
+    def __init__(
+        self,
+        db: RecoveryDatabase,
+        disk: DiskInfo,
+        mode: ScanMode,
+        block_size: int = 4 * 1024 * 1024,
+        target_partition: Optional[LostPartition] = None,
+        resume_session_id: Optional[int] = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.db = db
         self.disk = disk
         self.mode = mode
+        self.block_size = block_size
+        self.target_partition = target_partition
+        self.resume_session_id = resume_session_id
         self.cancel_event = threading.Event()
+        self.pause_event = threading.Event()
+
+    def pause(self) -> None:
+        self.pause_event.set()
+
+    def resume(self) -> None:
+        self.pause_event.clear()
 
     def cancel(self) -> None:
+        self.pause_event.clear()
         self.cancel_event.set()
 
     def run(self) -> None:
         try:
-            scanner = RecoveryScanner(self.db)
+            scanner = RecoveryScanner(self.db, chunk_size=self.block_size)
             sid = scanner.scan(
                 disk=self.disk,
                 mode=self.mode,
                 progress_cb=lambda p: self.progress.emit(p),
                 cancel_event=self.cancel_event,
+                pause_event=self.pause_event,
+                target_partition=self.target_partition,
+                resume_session_id=self.resume_session_id,
             )
             self.finished_ok.emit(sid)
         except Exception as exc:

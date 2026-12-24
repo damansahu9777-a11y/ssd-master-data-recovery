@@ -71,4 +71,4 @@ Verified with `QT_QPA_PLATFORM=offscreen python3 -m pytest -v`: **32/32 tests pa
 - **Physical Disk Testing:** Real Windows `\\.\PhysicalDriveN` IOCTLs, USB bridge quirks, and hardware TRIM status require Administrator execution on physical Windows 10/11 hardware.
 - **Video/RAW Header Repair Boundaries:** Truncated MP4 files missing their `moov` index atom are reported honestly as unrepairable without a reference stream; heavily fragmented RAW files without surviving Data Runs cannot be reconstructed by signature carving alone.
 
-See [MANUAL_HINDI.md](MANUAL_HINDI.md) for the complete Hindi User Manual (उपयोगकर्ता पुस्तिका).
+See [MANUAL_HINDI.md](MANUAL_HINDI.md) for the complete Hindi User Manual.

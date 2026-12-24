@@ -1325,7 +1325,7 @@ class MainWindow(QMainWindow):
         v.addWidget(self.logs_edit, 1)
         return page
 
-    # ── Page 12: About Software & SSD TRIM Info + Hindi Manual ─────────
+    # ── Page 12: About Software & SSD TRIM Info + Quick Guide ────────
 
     def _build_page_about(self) -> QWidget:
         page = QWidget()
@@ -1338,10 +1338,10 @@ class MainWindow(QMainWindow):
         t.setObjectName("SectionTitle")
         top.addWidget(t)
         top.addStretch()
-        hindi_btn = QPushButton("📖 Open Hindi Quick Guide (हिंदी गाइड)")
-        hindi_btn.setObjectName("PrimaryBtn")
-        hindi_btn.clicked.connect(lambda: HindiGuideDialog(self).exec())
-        top.addWidget(hindi_btn)
+        guide_btn = QPushButton("📖 Quick Recovery Guide")
+        guide_btn.setObjectName("PrimaryBtn")
+        guide_btn.clicked.connect(lambda: HindiGuideDialog(self).exec())
+        top.addWidget(guide_btn)
         v.addLayout(top)
 
         browser = QTextBrowser()

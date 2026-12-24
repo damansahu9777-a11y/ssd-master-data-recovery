@@ -180,38 +180,42 @@ class DiskImageDialog(QDialog):
             self.accept()
 
 
-class HindiGuideDialog(QDialog):
-    """Quick User Guide in Hindi inside the app."""
+class QuickGuideDialog(QDialog):
+    """Quick Recovery Guide dialog inside the application."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("उपयोगकर्ता गाइड (Hindi Quick Guide)")
+        self.setWindowTitle("Quick Recovery Guide")
         self.resize(680, 520)
         layout = QVBoxLayout(self)
         browser = QTextBrowser()
         browser.setHtml(
             """
-            <h2 style="color:#58a6ff;">Partition Data Recovery — त्वरित मार्गदर्शिका</h2>
-            <p style="color:#e3b341;"><b>अत्यंत महत्वपूर्ण सुरक्षा निर्देश:</b></p>
+            <h2 style="color:#58a6ff;">Partition Data Recovery — Quick Recovery Guide</h2>
+            <p style="color:#e3b341;"><b>Critical Safety Rules (Read First):</b></p>
             <ul>
-              <li>अपनी 256GB SSD को <b>Format</b>, <b>Initialize</b> या <b>New Partition</b> न बनाएं।</li>
-              <li><b>CHKDSK</b> या किसी ऑटोमैटिक रिपेयर टूल को न चलाएं।</li>
-              <li>यह सॉफ़्टवेयर आपकी मूल SSD को केवल <b>Read-Only (केवल पढ़ने योग्य)</b> मोड में खोलता है।</li>
-              <li>रिकवर की गई फ़ाइलें हमेशा <b>किसी अलग हार्ड ड्राइव या दूसरी SSD</b> में सेव करें।</li>
+              <li>Never <b>Format</b>, <b>Initialize</b>, or create a <b>New Partition</b> on your source SSD.</li>
+              <li>Never run <b>CHKDSK</b> or automatic disk repair on the damaged SSD.</li>
+              <li>This application opens source disks strictly in <b>Read-Only</b> mode.</li>
+              <li>Always save disk images and recovered files onto a <b>different physical HDD or SSD</b>.</li>
             </ul>
-            <h3 style="color:#3fb950;">डेटा रिकवर करने के चरण:</h3>
+            <h3 style="color:#3fb950;">Recommended Step-by-Step Recovery Workflow:</h3>
             <ol>
-              <li>Windows पर ऐप को <b>Run as Administrator</b> से खोलें।</li>
-              <li><b>Connected Drives</b> पेज से अपनी <b>256GB SSD</b> चुनें (या <i>Open Disk Image</i> से `.img` चुनें)।</li>
-              <li>पहले <b>Create / Resume Disk Image</b> से किसी दूसरी ड्राइव पर बैकअप `.img` बना लें।</li>
-              <li><b>Lost Partitions</b> या <b>Deep Scan</b> पेज से हटाए गए NTFS/FAT32/exFAT पार्टीशन, फ़ोल्डर और RAW फ़ाइलें स्कैन करें।</li>
-              <li><b>File Types</b> और <b>File Paths</b> में <i>Hide Windows OS files</i> चालू रखकर केवल पर्सनल डेटा देखें व प्रीव्यू करें।</li>
-              <li><b>Recovery Center</b> में <b>दूसरी ड्राइव का फ़ोल्डर</b> चुनें और Recover Selected / All / Type / Folder / Partition दबाएं।</li>
+              <li>Launch the application as <b>Run as Administrator</b> on Windows 10/11.</li>
+              <li>Open <b>Dashboard</b> or <b>Connected Drives</b> and select your <b>256GB External SSD</b> (or load a `.img` backup via <i>Open Disk Image</i>).</li>
+              <li>Click <b>Image</b> / <b>Create / Resume Disk Image</b> to save a sector-by-sector backup on a separate drive first.</li>
+              <li>Click <b>Scan for Lost Data</b> (Auto Unified Scan) or run <b>Lost Partitions</b> / <b>Deep Scan</b> to recover deleted NTFS/FAT32/exFAT volumes, `$Recycle.Bin` (`$I`/`$R`) items, `$I30` indexes, and RAW file signatures.</li>
+              <li>Use <b>Path</b> / <b>Type</b> tabs, <b>Thumbnails</b> view, and <i>Hide Windows OS files</i> to browse and preview personal photos, videos, documents, and emails.</li>
+              <li>Choose a folder on a <b>different physical drive</b> and click <b>Recover</b> (with optional safe destination-copy header repair for JPG/PNG/ZIP/DOCX/XLSX/PPTX).</li>
             </ol>
-            <p style="color:#8b949e;">नोट: आधुनिक SSD पर डिलीट के बाद यदि TRIM चल चुका हो, तो 0x00 से भरे ब्लॉक वापस नहीं पाए जा सकते। यह टूल ऐसे ब्लॉक्स को ईमानदारी से <i>TRIM-Zeroed</i> के रूप में दिखाता है।</p>
+            <p style="color:#8b949e;">Note: On modern SSDs, blocks erased by hardware TRIM read back as all 0x00 and cannot be recovered by software; this tool labels them honestly as <i>TRIM-Zeroed</i>. See <code>MANUAL_HINDI.md</code> in the install folder if you need the separate Hindi manual.</p>
             """
         )
         layout.addWidget(browser)
-        close_btn = QPushButton("बंद करें (Close)")
+        close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.accept)
         layout.addWidget(close_btn)
+
+
+# Keep backward-compatible symbol alias for existing imports
+HindiGuideDialog = QuickGuideDialog

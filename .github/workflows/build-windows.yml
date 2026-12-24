@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -24,6 +27,8 @@ jobs:
       - name: Compile C++17 fast_scanner.dll
         shell: cmd
         run: |
+          set "PATH=C:\msys64\mingw64\bin;%PATH%"
+          g++ --version
           g++ -O3 -std=c++17 -shared native\fast_scanner.cpp -o native\fast_scanner.dll -static-libgcc -static-libstdc++
 
       - name: Run unit tests
@@ -32,8 +37,28 @@ jobs:
       - name: Build Windows Executable
         run: pyinstaller --clean ssd_master_recovery.spec
 
-      - name: Upload SSD_MASTER_DATA_RECOVERY.exe
+      - name: Package Windows Release Bundle
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\SSD_MASTER_DATA_RECOVERY.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" -Force
+
+      - name: Upload SSD_MASTER_DATA_RECOVERY.exe Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SSD_MASTER_DATA_RECOVERY-Windows-x64
-          path: dist/SSD_MASTER_DATA_RECOVERY.exe
+          path: |
+            dist/SSD_MASTER_DATA_RECOVERY.exe
+            dist/SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip
+
+      - name: Publish GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "v1.0.0"
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist\SSD_MASTER_DATA_RECOVERY.exe" "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" --clobber
+          } else {
+            gh release create $tag "dist\SSD_MASTER_DATA_RECOVERY.exe" "dist\SSD_MASTER_DATA_RECOVERY_v1.0.0_Win64.zip" --title "SSD MASTER DATA RECOVERY v1.0.0 (Windows 10/11)" --notes "Standalone Windows 10/11 x64 executable (Run as Administrator) + Hindi User Manual. Source disks are always opened strictly read-only."
+          }

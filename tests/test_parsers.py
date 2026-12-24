@@ -1,6 +1,8 @@
 """Tests for GPT/MBR partition parsing, lost boot-sector detection, and real mkfs images."""
 
 from pathlib import Path
+import shutil
+import pytest
 
 from scripts.create_test_images import build_deleted_ntfs_gpt_image, build_real_mkfs_images
 from ssd_recovery.disk_io import ImageDiskReader
@@ -14,6 +16,10 @@ from ssd_recovery.parsers import (
 )
 
 
+@pytest.mark.skipif(
+    not (shutil.which("mkfs.ntfs") and shutil.which("mkfs.vfat") and shutil.which("mkfs.exfat")),
+    reason="Linux mkfs tools (mkfs.ntfs, mkfs.vfat, mkfs.exfat) required",
+)
 def test_real_mkfs_boot_sectors_and_parsers(tmp_path: Path):
     imgs = build_real_mkfs_images(tmp_path)
     assert "ntfs" in imgs and "fat32" in imgs and "exfat" in imgs

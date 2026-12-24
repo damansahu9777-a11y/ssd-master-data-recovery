@@ -37,7 +37,7 @@ def test_gui_loads_results_and_renders(tmp_path: Path):
     assert win.kpi_labels["files"].text() != "0"
 
     # Save screenshot for visual verification
-    shot = Path("/home/antigravity/ssd_master_recovery/test_artifacts/gui_screenshot.png")
+    shot = Path(__file__).resolve().parents[1] / "test_artifacts" / "gui_screenshot.png"
     shot.parent.mkdir(parents=True, exist_ok=True)
     win.grab().save(str(shot))
     assert shot.is_file() and shot.stat().st_size > 10_000

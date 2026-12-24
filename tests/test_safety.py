@@ -22,11 +22,14 @@ def test_read_only_mode_blocks_write_modes():
             ensure_read_only_mode(bad)
 
 
-def test_destination_blocked_on_same_mount(tmp_path: Path):
+def test_destination_blocked_on_same_mount(tmp_path: Path, monkeypatch):
+    import sys
+    import ssd_recovery.safety as safety_mod
+
     src_mount = tmp_path / "source_ssd"
     src_mount.mkdir()
     src = DiskInfo(
-        device_id="/dev/sdb",
+        device_id="\\\\.\\PhysicalDrive1" if sys.platform == "win32" else "/dev/sdb",
         model="Test 256GB SSD",
         serial="123",
         interface="USB",
@@ -40,8 +43,16 @@ def test_destination_blocked_on_same_mount(tmp_path: Path):
 
     other_drive = tmp_path / "other_hdd"
     other_drive.mkdir()
+    if sys.platform == "win32":
+        monkeypatch.setattr(safety_mod, "_get_windows_physical_drive_for_path", lambda _p: "\\\\.\\PhysicalDrive2")
     ok2, _ = verify_safe_destination(src, other_drive)
     assert ok2
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(safety_mod, "_get_windows_physical_drive_for_path", lambda _p: "\\\\.\\PhysicalDrive1")
+        ok3, msg3 = verify_safe_destination(src, other_drive)
+        assert not ok3
+        assert "SAFETY BLOCK" in msg3
 
 
 def test_unique_destination_never_overwrites(tmp_path: Path):

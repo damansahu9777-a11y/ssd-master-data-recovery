@@ -61,7 +61,8 @@ public sealed class SqliteRecoveryDatabase : IRecoveryDatabase
         {
             DataSource = DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
         };
 
         _connection = new SqliteConnection(csb.ToString());
@@ -527,6 +528,8 @@ public sealed class SqliteRecoveryDatabase : IRecoveryDatabase
         {
             if (_disposed) return;
             _disposed = true;
+            _connection.Close();
+            SqliteConnection.ClearPool(_connection);
             _connection.Dispose();
         }
     }

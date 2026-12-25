@@ -50,11 +50,14 @@ public sealed class FoundationUnitTests : IDisposable
         logger.LogInformation("Foundation log entry {Value}", 42);
         store.Flush();
 
+        string logFilePath = store.CurrentLogFilePath;
         var recent = store.GetRecentEvents(10);
         Assert.Single(recent);
         Assert.Contains("42", recent[0].Message);
-        Assert.True(File.Exists(store.CurrentLogFilePath));
-        var line = File.ReadAllLines(store.CurrentLogFilePath).Single();
+        Assert.True(File.Exists(logFilePath));
+        using var fs = new FileStream(logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var sr = new StreamReader(fs);
+        var line = sr.ReadToEnd().Trim();
         var parsed = JsonSerializer.Deserialize<StructuredLogEvent>(line);
         Assert.NotNull(parsed);
         Assert.Equal("Information", parsed.Level);

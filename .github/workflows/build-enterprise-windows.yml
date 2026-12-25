@@ -1,0 +1,86 @@
+name: Build Enterprise (.NET 10 + C++20)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "enterprise/**"
+      - ".github/workflows/build-enterprise-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-enterprise:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: enterprise
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+
+      - name: Configure & Build C++20 Native Engine (MSVC Release)
+        run: |
+          cmake -S native -B native/build -A x64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build --config Release
+          ctest --test-dir native/build -C Release --output-on-failure
+
+      - name: Restore, Build & Test All 11 .NET 10 Projects (incl. WPF DesktopApp)
+        run: |
+          dotnet restore PartitionDataRecovery.sln
+          dotnet build PartitionDataRecovery.sln -c Release --no-restore
+          dotnet test PartitionDataRecovery.Core.slnf -c Release --no-build --verbosity normal
+
+      - name: Publish Self-Contained WPF DesktopApp (win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish src/DesktopApp/DesktopApp.csproj -c Release -r win-x64 --self-contained true -o artifacts/win-x64
+          Copy-Item "native/build/Release/pdr_recovery_engine.dll" "artifacts/win-x64/pdr_recovery_engine.dll" -Force
+          Copy-Item "README.md" "artifacts/win-x64/README.md" -Force
+
+      - name: Build Portable ZIP Bundle
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "artifacts/win-x64/*" -DestinationPath "artifacts/Partition_Data_Recovery_Enterprise_v5.0.0-m1_Win64.zip" -Force
+
+      - name: Build Windows Setup.exe Installer (Inno Setup)
+        shell: cmd
+        run: |
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup-enterprise.iss
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PartitionDataRecovery-Enterprise-v5.0.0-m1-win-x64
+          path: |
+            enterprise/artifacts/Partition_Data_Recovery_Enterprise_Setup.exe
+            enterprise/artifacts/Partition_Data_Recovery_Enterprise_v5.0.0-m1_Win64.zip
+            enterprise/native/build/Release/pdr_recovery_engine.dll
+
+      - name: Publish GitHub Release v5.0.0-m1 (Prerelease)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "v5.0.0-m1"
+          $setup = "artifacts\Partition_Data_Recovery_Enterprise_Setup.exe"
+          $zip = "artifacts\Partition_Data_Recovery_Enterprise_v5.0.0-m1_Win64.zip"
+          $dll = "native\build\Release\pdr_recovery_engine.dll"
+          $notes = "Partition Data Recovery Enterprise v5.0.0-m1 (Milestone 1 — Technical Foundation, Windows x64, .NET 10 LTS + C++20 + Stable C ABI + SQLite). Note: Milestone 1 includes the WPF shell, real physical drive detection (SetupDi/IOCTL), MBR/GPT/Backup GPT/BitLocker partition analysis, SQLite migrations, structured logging, offline ECDSA licensing framework, and diagnostics. Full NTFS/FAT/exFAT file parsing, 4-mode scanning, preview, recovery center, and imaging UI arrive in subsequent milestones. For full current file recovery, use the Latest stable release (v3.1.0)."
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $setup $zip $dll --clobber
+          } else {
+            gh release create $tag $setup $zip $dll --prerelease --title "Partition Data Recovery Enterprise v5.0.0-m1 (Windows x64 Preview)" --notes $notes
+          }

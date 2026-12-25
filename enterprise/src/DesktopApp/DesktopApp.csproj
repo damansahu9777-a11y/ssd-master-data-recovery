@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>PartitionDataRecovery.DesktopApp</RootNamespace>
+    <AssemblyName>PartitionDataRecovery.Enterprise</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SharedModels\SharedModels.csproj" />
+    <ProjectReference Include="..\Logging\Logging.csproj" />
+    <ProjectReference Include="..\Database\Database.csproj" />
+    <ProjectReference Include="..\RecoveryEngine\RecoveryEngine.csproj" />
+    <ProjectReference Include="..\StorageAccess\StorageAccess.csproj" />
+    <ProjectReference Include="..\FileSystemEngine\FileSystemEngine.csproj" />
+    <ProjectReference Include="..\RecoveryServices\RecoveryServices.csproj" />
+    <ProjectReference Include="..\ApplicationCore\ApplicationCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Copy compiled C++20 native DLL next to executable when present -->
+    <None Include="..\..\native\build\Release\pdr_recovery_engine.dll" Condition="Exists('..\..\native\build\Release\pdr_recovery_engine.dll')" Link="pdr_recovery_engine.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\native\build\pdr_recovery_engine.dll" Condition="Exists('..\..\native\build\pdr_recovery_engine.dll')" Link="pdr_recovery_engine.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

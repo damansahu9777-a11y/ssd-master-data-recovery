@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PartitionDataRecovery.FileSystemEngine</RootNamespace>
+    <AssemblyName>PartitionDataRecovery.FileSystemEngine</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SharedModels\SharedModels.csproj" />
+    <ProjectReference Include="..\Logging\Logging.csproj" />
+    <ProjectReference Include="..\RecoveryEngine\RecoveryEngine.csproj" />
+    <ProjectReference Include="..\StorageAccess\StorageAccess.csproj" />
+  </ItemGroup>
+</Project>

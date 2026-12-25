@@ -1,0 +1,18 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Optional Clean Light Mode Theme -->
+  <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F3F6FB"/>
+  <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="CardBorderBrush" Color="#D2DCEB"/>
+  <SolidColorBrush x:Key="PrimaryAccentBrush" Color="#1463D6"/>
+  <SolidColorBrush x:Key="PrimaryAccentHoverBrush" Color="#0F51B3"/>
+  <SolidColorBrush x:Key="SuccessBrush" Color="#1B8A4E"/>
+  <SolidColorBrush x:Key="WarningBrush" Color="#B57913"/>
+  <SolidColorBrush x:Key="DangerBrush" Color="#C83535"/>
+  <SolidColorBrush x:Key="TextPrimaryBrush" Color="#162238"/>
+  <SolidColorBrush x:Key="TextSecondaryBrush" Color="#566887"/>
+  <SolidColorBrush x:Key="NavActiveBgBrush" Color="#E6F0FF"/>
+  <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#EDF2F9"/>
+</ResourceDictionary>

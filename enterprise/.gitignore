@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/artifacts/
+native/build/
+native/build-release/
+native/build-*/
+.vs/
+*.user
+*.suo
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+*.log

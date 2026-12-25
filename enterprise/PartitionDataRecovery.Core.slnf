@@ -1,0 +1,17 @@
+{
+  "solution": {
+    "path": "PartitionDataRecovery.sln",
+    "projects": [
+      "src\\SharedModels\\SharedModels.csproj",
+      "src\\Logging\\Logging.csproj",
+      "src\\Database\\Database.csproj",
+      "src\\RecoveryEngine\\RecoveryEngine.csproj",
+      "src\\StorageAccess\\StorageAccess.csproj",
+      "src\\FileSystemEngine\\FileSystemEngine.csproj",
+      "src\\RecoveryServices\\RecoveryServices.csproj",
+      "src\\ApplicationCore\\ApplicationCore.csproj",
+      "tests\\UnitTests\\UnitTests.csproj",
+      "tests\\IntegrationTests\\IntegrationTests.csproj"
+    ]
+  }
+}

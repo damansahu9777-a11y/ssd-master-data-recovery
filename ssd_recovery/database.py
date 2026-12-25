@@ -521,9 +521,6 @@ class RecoveryDatabase:
         hide_duplicates: bool = False,
         partition_offset: Optional[int] = None,
         source_filter: Optional[str] = None,
-        bucket_filter: Optional[str] = None,
-        size_filter: Optional[str] = None,
-        date_filter: Optional[str] = None,
         order_by: str = "probability DESC, size_bytes DESC",
         limit: Optional[int] = None,
         offset: int = 0,
@@ -565,40 +562,6 @@ class RecoveryDatabase:
             clauses.append("source LIKE ?")
             params.append(f"%{source_filter}%")
 
-        if bucket_filter and bucket_filter != "all":
-            if bucket_filter == "existing":
-                clauses.append("is_deleted = 0 AND source NOT LIKE '%RAW%'")
-            elif bucket_filter == "deleted":
-                clauses.append(
-                    "is_deleted = 1 AND source NOT LIKE '%RAW%' AND LOWER(folder_path) NOT LIKE '%$recycle.bin%'"
-                )
-            elif bucket_filter == "recycle_bin":
-                clauses.append("(LOWER(folder_path) LIKE '%$recycle.bin%' OR source = 'Windows $Recycle.Bin')")
-            elif bucket_filter == "lost_partition":
-                clauses.append(
-                    "partition_offset IN (SELECT start_offset FROM lost_partitions "
-                    "WHERE session_id = ? AND already_in_table = 0)"
-                )
-                params.append(session_id)
-            elif bucket_filter == "raw_carved":
-                clauses.append("source LIKE '%RAW%'")
-
-        if size_filter and size_filter != "all":
-            if size_filter == "lt_1mb":
-                clauses.append("size_bytes < 1048576")
-            elif size_filter == "1mb_10mb":
-                clauses.append("size_bytes >= 1048576 AND size_bytes <= 10485760")
-            elif size_filter == "gt_10mb":
-                clauses.append("size_bytes > 10485760")
-
-        if date_filter and date_filter != "all":
-            from datetime import timedelta
-            days = {"today": 1, "7d": 7, "30d": 30}.get(date_filter, 0)
-            if days > 0:
-                cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-                clauses.append("modified_time != '' AND modified_time >= ?")
-                params.append(cutoff)
-
         allowed_orders = {
             "probability DESC, size_bytes DESC",
             "name ASC",
@@ -621,42 +584,6 @@ class RecoveryDatabase:
         with self._lock:
             cur = self._conn.execute(sql, params)
             return [self._row_to_file(r) for r in cur.fetchall()]
-
-    def get_bucket_counts(self, session_id: int, hide_os_files: bool = False) -> Dict[str, int]:
-        """Return counts for EaseUS virtual tree buckets."""
-        extra = " AND COALESCE(is_os_file, 0) = 0" if hide_os_files else ""
-        with self._lock:
-            total = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ?{extra}", (session_id,)
-            ).fetchone()[0]
-            existing = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND is_deleted = 0 AND source NOT LIKE '%RAW%'{extra}",
-                (session_id,),
-            ).fetchone()[0]
-            recycle = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND (LOWER(folder_path) LIKE '%$recycle.bin%' OR source = 'Windows $Recycle.Bin'){extra}",
-                (session_id,),
-            ).fetchone()[0]
-            deleted = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND is_deleted = 1 AND source NOT LIKE '%RAW%' AND LOWER(folder_path) NOT LIKE '%$recycle.bin%'{extra}",
-                (session_id,),
-            ).fetchone()[0]
-            lost_p = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND partition_offset IN (SELECT start_offset FROM lost_partitions WHERE session_id = ? AND already_in_table = 0){extra}",
-                (session_id, session_id),
-            ).fetchone()[0]
-            raw = self._conn.execute(
-                f"SELECT COUNT(*) FROM recoverable_files WHERE session_id = ? AND source LIKE '%RAW%'{extra}",
-                (session_id,),
-            ).fetchone()[0]
-            return {
-                "all": int(total),
-                "existing": int(existing),
-                "deleted": int(deleted),
-                "recycle_bin": int(recycle),
-                "lost_partition": int(lost_p),
-                "raw_carved": int(raw),
-            }
 
     def get_files_by_ids(self, session_id: int, file_ids: List[int]) -> List[RecoverableFile]:
         if not file_ids:

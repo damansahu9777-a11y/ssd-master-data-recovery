@@ -16,7 +16,6 @@ a = Analysis(
     pathex=["."],
     binaries=binaries,
     datas=[
-        ("MANUAL_HINDI.md", "."),
         ("README.md", "."),
     ],
     hiddenimports=[

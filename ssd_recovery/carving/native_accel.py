@@ -26,6 +26,8 @@ class NativeScanner:
         self._lib = None
         self.available = False
         self.library_path = ""
+        self._pat_cache = {}
+        self._out_buf_cache = {}
         self._try_load()
 
     def _try_load(self) -> None:
@@ -77,10 +79,16 @@ class NativeScanner:
         if self.available and self._lib is not None:
             return int(self._lib.count_zero_blocks(data, len(data), block_size))
         zeros = 0
-        for off in range(0, len(data), block_size):
-            chunk = data[off : off + block_size]
-            if chunk == bytes(len(chunk)):
-                zeros += 1
+        zero_blk = b"\x00" * block_size
+        dlen = len(data)
+        for off in range(0, dlen, block_size):
+            if off + block_size <= dlen:
+                if data[off : off + block_size] == zero_blk:
+                    zeros += 1
+            else:
+                chunk = data[off:]
+                if not any(chunk):
+                    zeros += 1
         return zeros
 
     def scan_signatures(
@@ -94,11 +102,20 @@ class NativeScanner:
         if not data or not patterns:
             return []
         if self.available and self._lib is not None:
-            n = len(patterns)
-            c_pats = (ctypes.c_char_p * n)(*[p for _, p in patterns])
-            c_lens = (ctypes.c_size_t * n)(*[len(p) for _, p in patterns])
-            c_ids = (ctypes.c_int32 * n)(*[sid for sid, _ in patterns])
-            out_buf = (_SignatureHit * max_hits)()
+            key = tuple(patterns)
+            cached = self._pat_cache.get(key)
+            if cached is None:
+                n = len(patterns)
+                c_pats = (ctypes.c_char_p * n)(*[p for _, p in patterns])
+                c_lens = (ctypes.c_size_t * n)(*[len(p) for _, p in patterns])
+                c_ids = (ctypes.c_int32 * n)(*[sid for sid, _ in patterns])
+                cached = (n, c_pats, c_lens, c_ids)
+                self._pat_cache[key] = cached
+            n, c_pats, c_lens, c_ids = cached
+            out_buf = self._out_buf_cache.get(max_hits)
+            if out_buf is None:
+                out_buf = (_SignatureHit * max_hits)()
+                self._out_buf_cache[max_hits] = out_buf
             count = self._lib.scan_signatures(
                 data, len(data), c_pats, c_lens, c_ids, n, stride, out_buf, max_hits
             )

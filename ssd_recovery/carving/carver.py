@@ -19,7 +19,7 @@ logger = logging.getLogger("ssd_recovery.carver")
 class FileCarver:
     """Scans raw disk sectors for known file headers, validates structure, and deduplicates."""
 
-    def __init__(self, chunk_size: int = 4 * 1024 * 1024):
+    def __init__(self, chunk_size: int = 16 * 1024 * 1024):
         self.chunk_size = max(512 * 1024, chunk_size)
         self.native = get_native_scanner()
 
@@ -71,11 +71,12 @@ class FileCarver:
         scanned = prior_scanned
         file_counter = 1
         t0 = time.monotonic()
+        last_emit = 0.0
         paused_total = 0.0
 
         logger.info(
-            "Starting RAW file carving [%d..%d] (native C++=%s)",
-            start_offset, end_offset, self.native.available,
+            "Starting RAW file carving [%d..%d] (chunk=%d MB, native C++=%s)",
+            start_offset, end_offset, self.chunk_size // (1024 * 1024), self.native.available,
         )
 
         while pos < end_offset:
@@ -102,107 +103,121 @@ class FileCarver:
 
             if z_blk < n_blk:
                 hits = self.native.scan_signatures(chunk, dedup_patterns, stride=512, max_hits=32768)
-                # Scan offset headers (e.g. MP4 "ftyp" at +4, TAR "ustar" at +257)
+                # Fast C-level scan for offset headers (e.g. MP4 "ftyp" at +4, TAR "ustar" at +257)
                 for osig in offset_sigs:
                     search_pos = osig.header_offset
-                    while search_pos + len(osig.header) <= len(chunk):
-                        idx = chunk.find(osig.header, search_pos)
+                    hdr = osig.header
+                    hdr_off = osig.header_offset
+                    clen = len(chunk)
+                    while search_pos + len(hdr) <= clen:
+                        idx = chunk.find(hdr, search_pos)
                         if idx == -1:
                             break
-                        sec_start = idx - osig.header_offset
-                        if sec_start >= 0 and (sec_start % 512) == 0:
+                        sec_start = idx - hdr_off
+                        if sec_start >= 0 and (sec_start & 511) == 0:
                             hits.append((sec_start, osig.sig_id))
-                        search_pos = idx + 1
+                            search_pos = idx + 512
+                        else:
+                            search_pos = idx + 1
 
-                hits.sort(key=lambda x: x[0])
+                if hits:
+                    hits.sort(key=lambda x: x[0])
+                    chunk_len = len(chunk)
 
-                for rel_off, sig_id in hits:
-                    abs_off = pos + rel_off
-                    if abs_off in skip or abs_off in seen_found_offsets:
-                        continue
-                    hdr_slice = chunk[rel_off : rel_off + 64]
-                    if len(hdr_slice) < 8:
-                        continue
-
-                    candidate_ids = riff_sig_ids if hdr_slice[0:4] == b"RIFF" else [sig_id]
-                    for cid in candidate_ids:
-                        sig = SIG_BY_ID.get(cid)
-                        if sig is None:
+                    for rel_off, sig_id in hits:
+                        abs_off = pos + rel_off
+                        if abs_off in skip or abs_off in seen_found_offsets:
                             continue
-                        if sig.sub_check and not sig.sub_check(hdr_slice):
+                        if chunk_len - rel_off < 8:
                             continue
+                        hdr_slice = chunk[rel_off : rel_off + 64]
 
-                        found = None
-                        if sig.size_finder:
-                            found = sig.size_finder(reader, abs_off, sig.max_size)
-                        if found is None:
-                            continue
-                        file_size, ext, prob = found
-                        if file_size <= 0:
-                            continue
+                        candidate_ids = riff_sig_ids if hdr_slice[0:4] == b"RIFF" else [sig_id]
+                        for cid in candidate_ids:
+                            sig = SIG_BY_ID.get(cid)
+                            if sig is None:
+                                continue
+                            if sig.sub_check and not sig.sub_check(hdr_slice):
+                                continue
 
-                        seen_found_offsets.add(abs_off)
-                        cat = categorize_extension(ext).value
-                        folder = f"RAW_Carved/{cat}/{ext.upper()}"
-                        name = f"carved_{file_counter:06d}_{abs_off // 512}.{ext}"
-                        file_counter += 1
+                            found = None
+                            if sig.size_finder:
+                                found = sig.size_finder(reader, abs_off, sig.max_size)
+                            if found is None:
+                                continue
+                            file_size, ext, prob = found
+                            if file_size <= 0:
+                                continue
 
-                        # Compute lightweight fingerprint for duplicate detection
-                        sample_len = min(file_size, 65536)
-                        sample_bytes = chunk[rel_off : rel_off + sample_len] if rel_off + sample_len <= len(chunk) else reader.read_at(abs_off, sample_len)
-                        fp_hash = hashlib.sha256(sample_bytes).hexdigest()[:24]
-                        dup_key = (fp_hash, file_size)
-                        is_dup = dup_key in seen_hashes
-                        dup_of = seen_hashes.get(dup_key, "")
-                        if not is_dup:
-                            seen_hashes[dup_key] = name
+                            seen_found_offsets.add(abs_off)
+                            cat = categorize_extension(ext).value
+                            folder = f"RAW_Carved/{cat}/{ext.upper()}"
+                            name = f"carved_{file_counter:06d}_{abs_off // 512}.{ext}"
+                            file_counter += 1
 
-                        status = "Good" if prob >= 75 else ("Partial" if prob >= 40 else "Poor")
-                        note_text = f"Carved by {sig.name} signature at LBA {abs_off // reader.sector_size:,}."
-                        if is_dup:
-                            note_text += f" (Duplicate content of {dup_of})"
+                            # Lightweight 64KB fingerprint for duplicate detection
+                            sample_len = min(file_size, 65536)
+                            sample_bytes = (
+                                chunk[rel_off : rel_off + sample_len]
+                                if rel_off + sample_len <= chunk_len
+                                else reader.read_at(abs_off, sample_len)
+                            )
+                            fp_hash = hashlib.sha256(sample_bytes).hexdigest()[:24]
+                            dup_key = (fp_hash, file_size)
+                            is_dup = dup_key in seen_hashes
+                            dup_of = seen_hashes.get(dup_key, "")
+                            if not is_dup:
+                                seen_hashes[dup_key] = name
 
-                        rec = RecoverableFile(
-                            name=name,
-                            extension=ext,
-                            category=cat,
-                            folder_path=folder,
-                            size_bytes=file_size,
-                            source=RecoverySource.RAW_CARVE.value,
-                            filesystem="RAW",
-                            status=status,
-                            probability=prob,
-                            is_deleted=True,
-                            disk_offset=abs_off,
-                            notes=note_text,
-                            data_runs=[DataRun(disk_offset=abs_off, length_bytes=file_size)],
-                            is_duplicate=is_dup,
-                            duplicate_of=dup_of,
-                            content_hash=fp_hash,
-                        )
-                        results.append(rec)
-                        batch_buf.append(rec)
-                        if batch_cb and len(batch_buf) >= 200:
-                            batch_cb(batch_buf)
-                            batch_buf = []
-                        break
+                            status = "Good" if prob >= 75 else ("Partial" if prob >= 40 else "Poor")
+                            note_text = f"Carved by {sig.name} signature at LBA {abs_off // reader.sector_size:,}."
+                            if is_dup:
+                                note_text += f" (Duplicate content of {dup_of})"
+
+                            rec = RecoverableFile(
+                                name=name,
+                                extension=ext,
+                                category=cat,
+                                folder_path=folder,
+                                size_bytes=file_size,
+                                source=RecoverySource.RAW_CARVE.value,
+                                filesystem="RAW",
+                                status=status,
+                                probability=prob,
+                                is_deleted=True,
+                                disk_offset=abs_off,
+                                notes=note_text,
+                                data_runs=[DataRun(disk_offset=abs_off, length_bytes=file_size)],
+                                is_duplicate=is_dup,
+                                duplicate_of=dup_of,
+                                content_hash=fp_hash,
+                            )
+                            results.append(rec)
+                            batch_buf.append(rec)
+                            if batch_cb and len(batch_buf) >= 500:
+                                batch_cb(batch_buf)
+                                batch_buf = []
+                            break
 
             pos += len(chunk)
             scanned += len(chunk)
 
             if progress_cb:
-                elapsed = max(0.001, time.monotonic() - t0 - paused_total)
-                speed = ((scanned - prior_scanned) / (1024 * 1024)) / elapsed if scanned > prior_scanned else 0.0
-                zero_mb = (zero_blocks * 4096) / (1024 * 1024)
-                progress_cb(
-                    scanned,
-                    total_to_scan,
-                    speed,
-                    len(results),
-                    zero_mb,
-                    f"Deep scanning & carving LBA {pos // reader.sector_size:,}...",
-                    pos,
-                )
+                now = time.monotonic()
+                if (now - last_emit >= 0.08) or pos >= end_offset:
+                    last_emit = now
+                    elapsed = max(0.001, now - t0 - paused_total)
+                    speed = ((scanned - prior_scanned) / (1024 * 1024)) / elapsed if scanned > prior_scanned else 0.0
+                    zero_mb = (zero_blocks * 4096) / (1024 * 1024)
+                    progress_cb(
+                        scanned,
+                        total_to_scan,
+                        speed,
+                        len(results),
+                        zero_mb,
+                        f"Deep scanning & carving LBA {pos // reader.sector_size:,}...",
+                        pos,
+                    )
 
         if batch_cb and batch_buf:
             batch_cb(batch_buf)

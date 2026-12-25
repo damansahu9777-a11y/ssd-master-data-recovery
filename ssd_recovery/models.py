@@ -8,7 +8,6 @@ from typing import List, Optional, Tuple
 
 
 class ScanMode(str, Enum):
-    UNIFIED = "unified"
     QUICK = "quick"
     LOST_PARTITION = "lost_partition"
     DEEP = "deep"
@@ -19,7 +18,6 @@ class RecoverySource(str, Enum):
     NTFS_MFT = "NTFS MFT"
     NTFS_MFT_DELETED = "NTFS MFT (Deleted)"
     NTFS_INDEX_I30 = "NTFS $I30 Index"
-    RECYCLE_BIN = "Windows $Recycle.Bin"
     FAT32_FS = "FAT32"
     FAT32_DELETED = "FAT32 (Deleted)"
     EXFAT_FS = "exFAT"
@@ -33,14 +31,13 @@ class FileCategory(str, Enum):
     DOCUMENTS = "Documents"
     AUDIO = "Audio"
     ARCHIVES = "Archives"
-    EMAILS = "Emails"
     DATABASES = "Databases"
     EXECUTABLES = "Executables"
     OTHER = "Other Files"
 
 
 EXTENSION_CATEGORIES = {
-    # Images & Camera RAW / Design
+    # Images
     "jpg": FileCategory.IMAGES,
     "jpeg": FileCategory.IMAGES,
     "png": FileCategory.IMAGES,
@@ -52,17 +49,13 @@ EXTENSION_CATEGORIES = {
     "raw": FileCategory.IMAGES,
     "dng": FileCategory.IMAGES,
     "cr2": FileCategory.IMAGES,
-    "cr3": FileCategory.IMAGES,
     "nef": FileCategory.IMAGES,
     "arw": FileCategory.IMAGES,
     "orf": FileCategory.IMAGES,
     "rw2": FileCategory.IMAGES,
-    "raf": FileCategory.IMAGES,
     "heic": FileCategory.IMAGES,
     "ico": FileCategory.IMAGES,
     "svg": FileCategory.IMAGES,
-    "psd": FileCategory.IMAGES,
-    "ai": FileCategory.IMAGES,
     # Videos
     "mp4": FileCategory.VIDEOS,
     "mov": FileCategory.VIDEOS,
@@ -106,13 +99,6 @@ EXTENSION_CATEGORIES = {
     "gz": FileCategory.ARCHIVES,
     "bz2": FileCategory.ARCHIVES,
     "xz": FileCategory.ARCHIVES,
-    # Emails
-    "pst": FileCategory.EMAILS,
-    "ost": FileCategory.EMAILS,
-    "eml": FileCategory.EMAILS,
-    "msg": FileCategory.EMAILS,
-    "mbox": FileCategory.EMAILS,
-    "vcf": FileCategory.EMAILS,
     # Databases
     "sqlite": FileCategory.DATABASES,
     "sqlite3": FileCategory.DATABASES,

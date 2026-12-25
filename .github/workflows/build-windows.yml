@@ -52,26 +52,26 @@ jobs:
       - name: Package Windows Portable Bundle
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist\Partition_Data_Recovery.exe", "MANUAL_HINDI.md", "README.md" -DestinationPath "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" -Force
+          Compress-Archive -Path "dist\Partition_Data_Recovery.exe", "README.md" -DestinationPath "dist\Partition_Data_Recovery_v3.1.0_Win64.zip" -Force
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Partition-Data-Recovery-v4.0.0-Win64
+          name: Partition-Data-Recovery-v3.1.0-Win64
           path: |
             dist/Partition_Data_Recovery_Setup.exe
             dist/Partition_Data_Recovery.exe
-            dist/Partition_Data_Recovery_v4.0.0_Win64.zip
+            dist/Partition_Data_Recovery_v3.1.0_Win64.zip
 
-      - name: Publish GitHub Release v4.0.0
+      - name: Publish GitHub Release v3.1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v4.0.0"
+          $tag = "v3.1.0"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" --clobber
+            gh release upload $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.1.0_Win64.zip" --clobber
           } else {
-            gh release create $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v4.0.0_Win64.zip" --title "Partition Data Recovery v4.0.0 — EaseUS-Style Professional Edition (Windows 10/11)" --notes "EaseUS-style upgrade: One-click Drive & Location Launcher Cards, Auto Unified Scan (instant FS -> Lost Partitions -> Orphaned MFT -> Deep RAW), Path/Type Tabs, Pill/Size/Date Filters, Thumbnail Grid Gallery View, Windows \$Recycle.Bin (\$I/\$R) Reconstruction, Email/PSD/SVG/CR3 Carving, Safe Header Repair (JPG/PNG/ZIP/DOCX/MP4), Sticky Recovery Bar, Setup.exe Installer, and Hindi Manual."
+            gh release create $tag "dist\Partition_Data_Recovery_Setup.exe" "dist\Partition_Data_Recovery.exe" "dist\Partition_Data_Recovery_v3.1.0_Win64.zip" --title "Partition Data Recovery v3.1.0 (Windows 10/11)" --notes "Clean English UI redesign: simplified top bar (Partition Data Recovery only, no read-only badge), single PC Recovery sidebar menu, auto-refreshing connected drive cards with inline partition volumes and history count, Quick Scan & Deep Scan buttons below each drive, clean Settings (Language, Theme, Notifications, Check for Update, simple About), and Turbo 16MB/32MB/64MB scan speed boost with cached native C++ scanner."
           }

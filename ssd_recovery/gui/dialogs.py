@@ -1,4 +1,4 @@
-"""Safety dialogs, disk imager dialog, and Hindi quick-help modal."""
+"""Safety dialogs, disk imager dialog, and update checker modal."""
 
 from __future__ import annotations
 
@@ -180,42 +180,36 @@ class DiskImageDialog(QDialog):
             self.accept()
 
 
-class QuickGuideDialog(QDialog):
-    """Quick Recovery Guide dialog inside the application."""
+class CheckForUpdateDialog(QDialog):
+    """Simple English update check dialog."""
 
-    def __init__(self, parent=None):
+    RELEASE_URL = "https://github.com/damansahu9777-a11y/ssd-master-data-recovery/releases"
+
+    def __init__(self, current_version: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Quick Recovery Guide")
-        self.resize(680, 520)
+        self.setWindowTitle("Check for Updates")
+        self.resize(440, 200)
         layout = QVBoxLayout(self)
-        browser = QTextBrowser()
-        browser.setHtml(
-            """
-            <h2 style="color:#58a6ff;">Partition Data Recovery — Quick Recovery Guide</h2>
-            <p style="color:#e3b341;"><b>Critical Safety Rules (Read First):</b></p>
-            <ul>
-              <li>Never <b>Format</b>, <b>Initialize</b>, or create a <b>New Partition</b> on your source SSD.</li>
-              <li>Never run <b>CHKDSK</b> or automatic disk repair on the damaged SSD.</li>
-              <li>This application opens source disks strictly in <b>Read-Only</b> mode.</li>
-              <li>Always save disk images and recovered files onto a <b>different physical HDD or SSD</b>.</li>
-            </ul>
-            <h3 style="color:#3fb950;">Recommended Step-by-Step Recovery Workflow:</h3>
-            <ol>
-              <li>Launch the application as <b>Run as Administrator</b> on Windows 10/11.</li>
-              <li>Open <b>Dashboard</b> or <b>Connected Drives</b> and select your <b>256GB External SSD</b> (or load a `.img` backup via <i>Open Disk Image</i>).</li>
-              <li>Click <b>Image</b> / <b>Create / Resume Disk Image</b> to save a sector-by-sector backup on a separate drive first.</li>
-              <li>Click <b>Scan for Lost Data</b> (Auto Unified Scan) or run <b>Lost Partitions</b> / <b>Deep Scan</b> to recover deleted NTFS/FAT32/exFAT volumes, `$Recycle.Bin` (`$I`/`$R`) items, `$I30` indexes, and RAW file signatures.</li>
-              <li>Use <b>Path</b> / <b>Type</b> tabs, <b>Thumbnails</b> view, and <i>Hide Windows OS files</i> to browse and preview personal photos, videos, documents, and emails.</li>
-              <li>Choose a folder on a <b>different physical drive</b> and click <b>Recover</b> (with optional safe destination-copy header repair for JPG/PNG/ZIP/DOCX/XLSX/PPTX).</li>
-            </ol>
-            <p style="color:#8b949e;">Note: On modern SSDs, blocks erased by hardware TRIM read back as all 0x00 and cannot be recovered by software; this tool labels them honestly as <i>TRIM-Zeroed</i>. See <code>MANUAL_HINDI.md</code> in the install folder if you need the separate Hindi manual.</p>
-            """
-        )
-        layout.addWidget(browser)
+        layout.setSpacing(10)
+
+        layout.addWidget(QLabel(f"<b>Installed Version:</b> v{current_version}"))
+        self.status_lbl = QLabel("Click below to check for the latest release on GitHub.")
+        self.status_lbl.setWordWrap(True)
+        layout.addWidget(self.status_lbl)
+
+        btn_row = QHBoxLayout()
+        open_btn = QPushButton("Open Releases Page")
+        open_btn.setObjectName("PrimaryBtn")
+        open_btn.clicked.connect(self._open_releases)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(open_btn)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
 
-
-# Keep backward-compatible symbol alias for existing imports
-HindiGuideDialog = QuickGuideDialog
+    def _open_releases(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(self.RELEASE_URL))
+        self.status_lbl.setText("Opened the releases page in your default browser.")

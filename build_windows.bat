@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  Partition Data Recovery v4.0.0 - Windows 10/11 Build Script
+REM  Partition Data Recovery v3.0.0 - Windows 10/11 Build Script
 REM  Builds optional C++ fast_scanner.dll + standalone .exe
 REM ============================================================
 

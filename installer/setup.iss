@@ -1,8 +1,8 @@
-; Inno Setup 6 Installer Script for Partition Data Recovery v4.0.0
+; Inno Setup 6 Installer Script for Partition Data Recovery v3.1.0
 ; Builds a 64-bit Windows 10/11 Setup.exe with Desktop Shortcut & Uninstaller.
 
 #define MyAppName "Partition Data Recovery"
-#define MyAppVersion "4.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "Partition Data Recovery"
 #define MyAppExeName "Partition_Data_Recovery.exe"
 
@@ -32,12 +32,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\MANUAL_HINDI.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\Hindi User Manual"; Filename: "{app}\MANUAL_HINDI.md"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 

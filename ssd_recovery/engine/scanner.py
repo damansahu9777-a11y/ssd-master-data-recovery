@@ -32,7 +32,7 @@ logger = logging.getLogger("ssd_recovery.scanner")
 class RecoveryScanner:
     """Executes non-destructive read-only scans with checkpoints, pause/resume, and SQLite persistence."""
 
-    def __init__(self, db: RecoveryDatabase, chunk_size: int = 4 * 1024 * 1024):
+    def __init__(self, db: RecoveryDatabase, chunk_size: int = 16 * 1024 * 1024):
         self.db = db
         self.chunk_size = max(512 * 1024, chunk_size)
         self.native = get_native_scanner()
@@ -48,7 +48,6 @@ class RecoveryScanner:
         reader_override: Optional[ReadOnlyBlockReader] = None,
         target_partition: Optional[LostPartition] = None,
         resume_session_id: Optional[int] = None,
-        session_started_cb: Optional[Callable[[int], None]] = None,
     ) -> int:
         """Run or resume a recovery scan and return the SQLite session_id."""
         owns_reader = reader_override is None
@@ -106,16 +105,12 @@ class RecoveryScanner:
             seen_folders = set()
             zero_ratio = 0.0
 
-        if session_started_cb:
-            session_started_cb(session_id)
-
         total_scanned = max(0, resume_offset - scan_start)
         last_offset = resume_offset
         t0 = time.monotonic()
         paused_accum = 0.0
 
         mode_names = {
-            ScanMode.UNIFIED: "Unified Auto Scan (Quick → Deep)",
             ScanMode.QUICK: "Quick Scan",
             ScanMode.LOST_PARTITION: "Lost Partition Scan",
             ScanMode.DEEP: "Deep Scan",
@@ -270,75 +265,10 @@ class RecoveryScanner:
                 if disk.usb_bridge_note:
                     notes.append(f"Bus Note: {disk.usb_bridge_note}")
 
-                parsed_part_starts: Set[int] = set()
-
-                def _parse_single_partition(lp: LostPartition) -> None:
-                    if lp.start_offset in parsed_part_starts:
-                        return
-                    parsed_part_starts.add(lp.start_offset)
-                    bs = BootSectorInfo(
-                        filesystem=lp.filesystem,
-                        start_offset=lp.start_offset,
-                        size_bytes=lp.size_bytes,
-                        sector_size=lp.sector_size,
-                        cluster_size=lp.cluster_size,
-                        mft_offset=lp.mft_offset,
-                        label=lp.label,
-                        confidence=lp.confidence,
-                        evidence=lp.evidence,
-                    )
-                    _emit(
-                        f"Parsing {lp.filesystem} Filesystem",
-                        total_scanned,
-                        total_span,
-                        f"Reconstructing {lp.filesystem} folders, deleted records & Recycle Bin at {lp.start_offset // (1024 * 1024)} MB...",
-                    )
-                    files: List[RecoverableFile] = []
-                    vlabel = ""
-                    if lp.filesystem == "NTFS":
-                        vlabel, files = parse_ntfs_volume(
-                            reader, bs,
-                            progress_cb=lambda m, cnt: _emit("Parsing NTFS $MFT & $I30", total_scanned, total_span, m),
-                            cancel_event=cancel_event,
-                        )
-                    elif lp.filesystem == "FAT32":
-                        vlabel, files = parse_fat32_volume(
-                            reader, bs,
-                            progress_cb=lambda m, cnt: _emit("Parsing FAT32", total_scanned, total_span, m),
-                            cancel_event=cancel_event,
-                        )
-                    elif lp.filesystem == "exFAT":
-                        vlabel, files = parse_exfat_volume(
-                            reader, bs,
-                            progress_cb=lambda m, cnt: _emit("Parsing exFAT", total_scanned, total_span, m),
-                            cancel_event=cancel_event,
-                        )
-
-                    if vlabel and not lp.label and lp.id is not None:
-                        lp.label = vlabel
-                        self.db.update_lost_partition_stats(
-                            lp.id, lp.detected_files_count, lp.recoverable_files_count, label=vlabel
-                        )
-                    if files:
-                        _record_files(files, part_obj=lp)
-                        logger.info("Stored %d %s files from partition at %d", len(files), lp.filesystem, lp.start_offset)
-                        _emit(
-                            f"Indexed {lp.filesystem}",
-                            total_scanned,
-                            total_span,
-                            f"Found {total_files:,} files so far...",
-                        )
-
-                # Instant EaseUS Phase 1b: Parse already-known partition table volumes right away
-                for lp in list(found_partitions):
-                    if _check_pause(last_offset, total_scanned, f"Quick parse {lp.filesystem}"):
-                        break
-                    _parse_single_partition(lp)
-
-                # ── Phase 2: Lost Partition Search (when scanning entire disk in UNIFIED/LOST/DEEP/FULL_DISK) ──
+                # ── Phase 2: Lost Partition Search (when scanning entire disk in LOST/DEEP/FULL_DISK) ──
                 if (
                     target_partition is None
-                    and mode in (ScanMode.UNIFIED, ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK)
+                    and mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK)
                     and not _check_pause(last_offset, total_scanned, "Before lost partition search")
                 ):
                     new_lost, z_ratio = self._scan_for_lost_partitions(
@@ -382,16 +312,61 @@ class RecoveryScanner:
                                     estimated_history=lp.estimated_history,
                                 )
 
-                # ── Phase 3: Filesystem Reconstruction for newly discovered lost partitions ──
+                # ── Phase 3: Filesystem Reconstruction (NTFS + $I30 / FAT32 / exFAT) ──
                 for lp in found_partitions:
                     if _check_pause(last_offset, total_scanned, f"Parsing {lp.filesystem}"):
                         break
-                    _parse_single_partition(lp)
+                    bs = BootSectorInfo(
+                        filesystem=lp.filesystem,
+                        start_offset=lp.start_offset,
+                        size_bytes=lp.size_bytes,
+                        sector_size=lp.sector_size,
+                        cluster_size=lp.cluster_size,
+                        mft_offset=lp.mft_offset,
+                        label=lp.label,
+                        confidence=lp.confidence,
+                        evidence=lp.evidence,
+                    )
+                    _emit(
+                        f"Parsing {lp.filesystem} Filesystem",
+                        total_scanned,
+                        total_span,
+                        f"Reconstructing {lp.filesystem} folders, deleted records & indexes at {lp.start_offset // (1024 * 1024)} MB...",
+                    )
+                    files: List[RecoverableFile] = []
+                    vlabel = ""
+                    if lp.filesystem == "NTFS":
+                        vlabel, files = parse_ntfs_volume(
+                            reader, bs,
+                            progress_cb=lambda m, cnt: _emit("Parsing NTFS $MFT & $I30", total_scanned, total_span, m),
+                            cancel_event=cancel_event,
+                        )
+                    elif lp.filesystem == "FAT32":
+                        vlabel, files = parse_fat32_volume(
+                            reader, bs,
+                            progress_cb=lambda m, cnt: _emit("Parsing FAT32", total_scanned, total_span, m),
+                            cancel_event=cancel_event,
+                        )
+                    elif lp.filesystem == "exFAT":
+                        vlabel, files = parse_exfat_volume(
+                            reader, bs,
+                            progress_cb=lambda m, cnt: _emit("Parsing exFAT", total_scanned, total_span, m),
+                            cancel_event=cancel_event,
+                        )
+
+                    if vlabel and not lp.label and lp.id is not None:
+                        lp.label = vlabel
+                        self.db.update_lost_partition_stats(
+                            lp.id, lp.detected_files_count, lp.recoverable_files_count, label=vlabel
+                        )
+                    if files:
+                        _record_files(files, part_obj=lp)
+                        logger.info("Stored %d %s files from partition at %d", len(files), lp.filesystem, lp.start_offset)
 
                 # ── Phase 3b: Orphaned NTFS $MFT anchor fallback (when BOTH boot sectors are gone) ──
                 if (
                     target_partition is None
-                    and mode in (ScanMode.UNIFIED, ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK)
+                    and mode in (ScanMode.LOST_PARTITION, ScanMode.DEEP, ScanMode.FULL_DISK)
                     and not _check_pause(last_offset, total_scanned, "Orphaned MFT scan")
                 ):
                     known_mft_offsets = {lp.mft_offset for lp in found_partitions if lp.mft_offset is not None}
@@ -431,8 +406,8 @@ class RecoveryScanner:
                                 + (f" (inferred partition start {inferred_start:,})." if inferred_start is not None else ".")
                             )
 
-            # ── Phase 4: Deep / Unified / Full-Disk RAW File Signature Carving (Supports Checkpoint Resume!) ──
-            if mode in (ScanMode.UNIFIED, ScanMode.DEEP, ScanMode.FULL_DISK) and not (cancel_event and cancel_event.is_set()):
+            # ── Phase 4: Deep / Full-Disk RAW File Signature Carving (Supports Checkpoint Resume!) ──
+            if mode in (ScanMode.DEEP, ScanMode.FULL_DISK) and not (cancel_event and cancel_event.is_set()):
                 known_offsets = self.db.get_known_offsets(session_id)
                 carved_count_box = [0]
                 last_chk_time = [time.monotonic()]

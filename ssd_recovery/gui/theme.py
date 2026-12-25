@@ -191,78 +191,38 @@ QTableView::indicator, QCheckBox::indicator {
 }
 QTableView::indicator:checked, QCheckBox::indicator:checked { background-color: #1f6feb; border-color: #58a6ff; }
 
-/* EaseUS-Style Components (Dark) */
-QFrame#DriveCard, QFrame#LocationCard {
+QFrame#DriveCard {
     background-color: #161b22;
-    border: 1.5px solid #30363d;
+    border: 1px solid #30363d;
     border-radius: 10px;
 }
-QFrame#DriveCard:hover, QFrame#LocationCard:hover {
+QFrame#DriveCard:hover {
     border-color: #58a6ff;
-    background-color: #19222e;
+    background-color: #1b222c;
 }
 QFrame#DriveCardSelected {
     background-color: #162235;
-    border: 2px solid #58a6ff;
+    border: 1.5px solid #58a6ff;
     border-radius: 10px;
 }
-QPushButton#PillBtn {
-    background-color: #161b22;
-    color: #8b949e;
+QLabel#DriveTitle { font-size: 15px; font-weight: 700; color: #f0f6fc; }
+QLabel#DriveMetaPill {
+    background-color: #21262d;
+    color: #c9d1d9;
     border: 1px solid #30363d;
-    border-radius: 12px;
-    padding: 3px 10px;
+    border-radius: 8px;
+    padding: 3px 9px;
     font-size: 11.5px;
     font-weight: 600;
 }
-QPushButton#PillBtn:hover { border-color: #58a6ff; color: #e6edf3; }
-QPushButton#PillBtn:checked { background-color: #1f6feb; border-color: #388bfd; color: #ffffff; }
-
-QPushButton#BucketBtn {
-    text-align: left;
-    padding: 5px 8px;
-    background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #c9d1d9;
-}
-QPushButton#BucketBtn:hover { background-color: #21262d; }
-QPushButton#BucketBtn:checked { background-color: #1f3b64; border-color: #388bfd; color: #ffffff; }
-
-QFrame#StickyRecoverBar {
-    background-color: #161b22;
-    border: 1px solid #30363d;
-    border-radius: 8px;
-}
-QPushButton#BigRecoverBtn {
-    background-color: #1f6feb;
+QLabel#DriveHistoryPill {
+    background-color: #1f2d3d;
+    color: #79c0ff;
     border: 1px solid #388bfd;
-    color: #ffffff;
     border-radius: 8px;
-    padding: 8px 18px;
-    font-size: 13px;
-    font-weight: 700;
-}
-QPushButton#BigRecoverBtn:hover { background-color: #388bfd; }
-QListWidget#ThumbGrid {
-    background-color: #0d1117;
-    border: 1px solid #30363d;
-    border-radius: 6px;
-    padding: 6px;
-}
-QListWidget#ThumbGrid::item {
-    background-color: #161b22;
-    border: 1px solid #30363d;
-    border-radius: 8px;
-    padding: 6px;
-    margin: 4px;
-}
-QListWidget#ThumbGrid::item:selected {
-    background-color: #162235;
-    border: 2px solid #58a6ff;
-    color: #ffffff;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
 }
 """
 
@@ -457,78 +417,38 @@ QTableView::indicator, QCheckBox::indicator {
 }
 QTableView::indicator:checked, QCheckBox::indicator:checked { background-color: #0969da; border-color: #0969da; }
 
-/* EaseUS-Style Components (Light) */
-QFrame#DriveCard, QFrame#LocationCard {
+QFrame#DriveCard {
     background-color: #ffffff;
-    border: 1.5px solid #d0d7de;
+    border: 1px solid #d0d7de;
     border-radius: 10px;
 }
-QFrame#DriveCard:hover, QFrame#LocationCard:hover {
+QFrame#DriveCard:hover {
     border-color: #0969da;
-    background-color: #f6faff;
+    background-color: #f6f8fa;
 }
 QFrame#DriveCardSelected {
     background-color: #ddf4ff;
-    border: 2px solid #0969da;
+    border: 1.5px solid #0969da;
     border-radius: 10px;
 }
-QPushButton#PillBtn {
-    background-color: #f6f8fa;
-    color: #57606a;
+QLabel#DriveTitle { font-size: 15px; font-weight: 700; color: #1f2328; }
+QLabel#DriveMetaPill {
+    background-color: #eaeef2;
+    color: #24292f;
     border: 1px solid #d0d7de;
-    border-radius: 12px;
-    padding: 3px 10px;
+    border-radius: 8px;
+    padding: 3px 9px;
     font-size: 11.5px;
     font-weight: 600;
 }
-QPushButton#PillBtn:hover { border-color: #0969da; color: #0969da; }
-QPushButton#PillBtn:checked { background-color: #0969da; border-color: #0969da; color: #ffffff; }
-
-QPushButton#BucketBtn {
-    text-align: left;
-    padding: 5px 8px;
-    background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #24292f;
-}
-QPushButton#BucketBtn:hover { background-color: #eaeef2; }
-QPushButton#BucketBtn:checked { background-color: #ddf4ff; border-color: #0969da; color: #0969da; }
-
-QFrame#StickyRecoverBar {
-    background-color: #ffffff;
-    border: 1px solid #d0d7de;
-    border-radius: 8px;
-}
-QPushButton#BigRecoverBtn {
-    background-color: #0969da;
-    border: 1px solid #0860ca;
-    color: #ffffff;
-    border-radius: 8px;
-    padding: 8px 18px;
-    font-size: 13px;
-    font-weight: 700;
-}
-QPushButton#BigRecoverBtn:hover { background-color: #0550ae; }
-QListWidget#ThumbGrid {
-    background-color: #f6f8fa;
-    border: 1px solid #d0d7de;
-    border-radius: 6px;
-    padding: 6px;
-}
-QListWidget#ThumbGrid::item {
-    background-color: #ffffff;
-    border: 1px solid #d0d7de;
-    border-radius: 8px;
-    padding: 6px;
-    margin: 4px;
-}
-QListWidget#ThumbGrid::item:selected {
+QLabel#DriveHistoryPill {
     background-color: #ddf4ff;
-    border: 2px solid #0969da;
     color: #0969da;
+    border: 1px solid #54aeff;
+    border-radius: 8px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
 }
 """
 
